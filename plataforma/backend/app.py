@@ -57,10 +57,10 @@ DEFAULT_CONFIG = {
     # Timeline del dia. Hora vacia = "por confirmar". Se edita desde el panel (Ajustes).
     "agenda": [
         {"time": "18:00", "title": "Llegada y registro", "detail": "Recogemos tu nombre y te damos acceso."},
-        {"time": "", "title": "Bienvenida y presentación del reto", "detail": "Formamos parejas y repasamos los módulos."},
-        {"time": "", "title": "A construir", "detail": "Con Builder Center, tus 100 $ de créditos y tu asistente de IA."},
-        {"time": "", "title": "Cierre de entregas", "detail": "Repo y demo, desde la plataforma."},
-        {"time": "", "title": "Demos y cierre", "detail": "Cada equipo enseña lo que ha montado."},
+        {"time": "18:15", "title": "Bienvenida y presentación del reto", "detail": "Formamos parejas y repasamos los módulos."},
+        {"time": "18:30", "title": "A construir", "detail": "Con Builder Center, tus 100 $ de créditos y tu asistente de IA."},
+        {"time": "20:00", "title": "Cierre de entregas", "detail": "Repo y demo, desde la plataforma."},
+        {"time": "20:15", "title": "Demos y cierre", "detail": "Cada equipo enseña lo que ha montado."},
     ],
     # Invitados y ponentes: [{"name": "...", "role": "...", "org": "...", "url": "https://..."}]
     "speakers": [],
