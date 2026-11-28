@@ -243,11 +243,12 @@
   .door-cam.on .aim { display: block; }
   .door-side { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
   .door-side .st-hero { margin: 0; }
-  .scan-res { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 2; padding: 16px 20px; display: flex; flex-direction: column; gap: 4px; }
+  .scan-res { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 2; min-width: 132px; max-width: calc(100% - 24px); padding: 16px 20px; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; box-sizing: border-box; }
+  .scan-res .mark { font-size: 72px; line-height: 1; font-weight: 700; }
   .scan-res.hidden { display: none; }
   .door-cam:has(.scan-res:not(.hidden)) #scanHint { visibility: hidden; }
   .cs .door-cam { cursor: pointer; }
-  .scan-res.ok { background: var(--white, #fff); color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
+  .scan-res.undo, .scan-res.ok { background: var(--white, #fff); color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
   .scan-res.warn { background: var(--white, #fff); color: var(--ink); box-shadow: inset 0 0 0 6px var(--red); }
   .scan-res.err { background: var(--red); color: var(--ink); }
   .scan-res b { font-size: 22px; }
@@ -1249,22 +1250,25 @@
     });
   }
   $('#doorQ').oninput = renderDoorList;
+  let flashT;
+  function flash(kind, mark, text) {
+    const res = $('#scanRes'); clearTimeout(flashT);
+    res.className = 'scan-res ' + kind;
+    res.replaceChildren(el('span', { class: 'mark', 'aria-hidden': 'true', text: mark }), ...(text ? [el('span', { class: 'small', text })] : []));
+    res.setAttribute('aria-label', kind === 'ok' ? 'Llegada registrada' : text);
+    flashT = setTimeout(() => res.classList.add('hidden'), kind === 'err' ? 3500 : 1600);
+  }
   async function arrive(body) {
-    const res = $('#scanRes');
     try {
       const r = await api('POST', '/admin/arrival', body);
       const p = PEOPLE.find(x => x.email === r.email); if (p) p.arrivedAt = r.arrivedAt || undefined;
       renderDoorList(); renderPeople();
-      res.className = 'scan-res ' + (body.undo ? 'warn' : r.already ? 'warn' : 'ok');
-      const head = body.undo ? 'Llegada deshecha' : r.already ? `Ya había entrado a las ${hhmm(r.arrivedAt)}` : '✓ Bienvenida, puede pasar';
-      const undo = el('button', { type: 'button', class: 'btn sm', text: 'Deshacer' });
-      undo.onclick = () => arrive({ email: r.email, undo: true });
-      res.replaceChildren(el('p', { class: 'eyebrow', text: head }), el('b', { text: r.name || r.email }),
-        el('span', { class: 'small', text: [r.university, r.team && ('Equipo ' + r.team)].filter(Boolean).join(' · ') }),
-        ...(r.arrivedAt && !r.already ? [el('div', { class: 'acts' }, undo)] : []));
+      // Solo un tick (Ivan 28 nov); si ya había entrado, el tick lleva la hora debajo
+      if (body.undo) flash('undo', '↺', 'Llegada deshecha');
+      else flash(r.already ? 'warn' : 'ok', '✓', r.already ? `Ya había entrado a las ${hhmm(r.arrivedAt)}` : '');
       if (navigator.vibrate) navigator.vibrate(r.already ? [80, 60, 80] : 120);
     } catch (e) {
-      res.className = 'scan-res err'; res.replaceChildren(el('p', { class: 'eyebrow', text: 'No vale' }), el('b', { text: e.message }));
+      flash('err', '✗', e.message);
       if (navigator.vibrate) navigator.vibrate([200, 80, 200]);
     }
   }
@@ -1300,7 +1304,7 @@
             if (v && (v !== SCAN.last || Date.now() - SCAN.lastAt > 4000)) {
               SCAN.last = v; SCAN.lastAt = Date.now();
               if (v.startsWith('SEA-IN:')) await arrive({ code: v });
-              else { $('#scanRes').className = 'scan-res err'; $('#scanRes').replaceChildren(el('p', { class: 'eyebrow', text: 'No vale' }), el('b', { text: 'Este QR no es una entrada del hackathon' })); }
+              else flash('err', '✗', 'Este QR no es una entrada del hackathon');
             }
           } catch {}
           if (SCAN) SCAN.busy = false;
