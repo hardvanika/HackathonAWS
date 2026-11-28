@@ -43,6 +43,18 @@ SES_FROM=<remitente> ./deploy.sh
 
 Con dominio propio añade `DOMAIN=... CERT_ARN=<ACM en us-east-1> ZONE_ID=<Route 53>`.
 
+## Dominio propio (seabuilds.com)
+
+`actualizar.sh` ya lo hace solo con `DOMAIN=seabuilds.com` (por defecto) a través de `dominio.sh`:
+
+1. Busca la zona pública de Route 53 de `seabuilds.com` (creada a mano; sus 4 NS están puestos en DonDominio).
+2. Pide o reutiliza el certificado ACM en **us-east-1** para `seabuilds.com` y `www.seabuilds.com`, crea los CNAME de validación en la zona y espera a que salga emitido (hasta 15 min, `CERT_WAIT_MIN`).
+3. Despliega con el dominio: alias en CloudFront, registros A/AAAA para los dos nombres y redirección 301 de `www` al dominio sin `www`.
+
+Si los NS aún no han propagado y el certificado no sale a tiempo, despliega solo en la URL de CloudFront y avisa: basta con relanzar `bash actualizar.sh` más tarde. La URL `https://db1470yzxtmai.cloudfront.net/` sigue funcionando siempre (los QR de los pósters apuntan ahí). Para desplegar sin dominio: `DOMAIN= bash actualizar.sh`.
+
+Cognito no usa URLs de retorno (login con la API, sin Hosted UI) y el frontend usa rutas relativas, así que no hay que tocar nada más.
+
 Después: regístrate en `/app/` y hazte admin con el comando que imprime el script. En **Panel de organización > Configuración** se rellenan enlaces, agenda, hora de cierre y aviso, sin redesplegar.
 
 ## Meetup → plataforma

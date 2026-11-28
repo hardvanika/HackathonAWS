@@ -67,7 +67,7 @@ DEFAULT_CONFIG = {
     "participantRegion": "eu-west-1",  # region donde lanzan la comprobacion en SU cuenta
     "requiredChecks": ["mfaRoot", "budget"],
     "links": {
-        "website": "https://db1470yzxtmai.cloudfront.net/",
+        "website": "https://seabuilds.com/",
         "meetup": "https://www.meetup.com/aws-sbg-at-charles-iii-univ-of-madrid-colmenarejo-campus/events/317598343/",
         "whatsapp": "https://chat.whatsapp.com/IuoL9mjiGwz3IfgPREzg9T",
         "builderCenter": "https://builder.aws.com",
