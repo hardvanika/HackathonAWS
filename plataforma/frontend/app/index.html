@@ -217,6 +217,39 @@
   .cd-box .count { font-weight: 700; font-size: clamp(40px, 4.4vw, 68px); line-height: 1; letter-spacing: -.02em; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .cd-box .count small { font-size: .5em; font-weight: 500; margin: 0 .25em 0 .05em; }
   .cs .cd-box .count { font-size: 40px; }
+  /* QR de entrada (Ivan 28 nov) */
+  .door-qr { width: 208px; max-width: 100%; aspect-ratio: 1; background: var(--white, #fff); box-shadow: inset 0 0 0 1px var(--line); padding: 8px; box-sizing: border-box; }
+  .door-qr svg { display: block; width: 100%; height: 100%; }
+  .door-in { display: flex; gap: 24px; align-items: center; flex-wrap: wrap; }
+  .door-in > div:last-child { flex: 1 1 180px; display: flex; flex-direction: column; gap: 8px; }
+  .door-ok { font-family: var(--mono); font-weight: 700; }
+  .door-wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; flex: 1 1 auto; min-height: 0; }
+  .cs .door-wrap { grid-template-columns: 1fr; gap: 16px; flex: none; }
+  .cs .door-cam { min-height: 340px; }
+  .cs .door-list { flex: none; overflow: visible; }
+  .cs #adminTabs { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }
+  .cs #adminTabs button { font-size: 12px !important; padding: 12px 2px !important; }
+  .door-cam { position: relative; background: var(--ink); min-height: 280px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  .door-cam video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .door-cam #scanHint { position: relative; color: var(--muted-dk); padding: 24px; text-align: center; }
+  .door-cam.on #scanHint { display: none; }
+  .door-cam .aim { position: absolute; width: 58%; aspect-ratio: 1; box-shadow: 0 0 0 2px var(--white, #fff), 0 0 0 100vmax rgba(0,0,0,.35); display: none; }
+  .door-cam.on .aim { display: block; }
+  .door-side { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+  .door-side .st-hero { margin: 0; }
+  .scan-res { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 2; padding: 16px 20px; display: flex; flex-direction: column; gap: 4px; }
+  .scan-res.hidden { display: none; }
+  .door-cam:has(.scan-res:not(.hidden)) #scanHint { visibility: hidden; }
+  .cs .door-cam { cursor: pointer; }
+  .scan-res.ok { background: var(--white, #fff); color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
+  .scan-res.warn { background: var(--white, #fff); color: var(--ink); box-shadow: inset 0 0 0 6px var(--red); }
+  .scan-res.err { background: var(--red); color: var(--ink); }
+  .scan-res b { font-size: 22px; }
+  .scan-res .acts { margin-top: 8px; }
+  .door-list { overflow: auto; min-height: 120px; flex: 1 1 auto; }
+  .door-list li { display: flex; align-items: center; gap: 12px; justify-content: space-between; padding: 8px 0; box-shadow: inset 0 -1px 0 var(--line); }
+  .door-list li span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .door-list .btn { flex: 0 0 auto; padding: 6px 12px !important; font-size: 13px !important; }
   .cd-act { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
   .cd-act .btn { padding: 12px 18px !important; font-size: 15px !important; }
   .cd-act .btn.hidden { display: none; }
@@ -464,6 +497,7 @@
       <nav class="links" aria-label="Principal">
         <a href="../">Inicio</a>
         <a href="../reto.html">El reto</a>
+        <button class="btn sm hidden" id="scanToggle" type="button">Escanear</button>
         <button class="btn ghost sm hidden" id="adminToggle" type="button">Organización</button>
         <button class="btn d sm hidden" id="logout" type="button">Salir</button>
       </nav>
@@ -581,10 +615,10 @@
             <p id="announce" class="banner hidden"></p>
           </div>
           <div class="stack">
-            <div class="blk in snap cd-box">
-              <p class="eyebrow">Cuenta atrás</p>
-              <p class="count" id="countdown">–</p>
-              <p class="small" id="deadlineLine"></p>
+            <div class="blk in snap cd-box" style="justify-content:flex-start">
+              <p class="eyebrow">Viernes 4 dic</p>
+              <h2>Agenda</h2>
+              <ul class="agenda" id="agenda"></ul>
             </div>
           </div>
         </div>
@@ -612,10 +646,16 @@
             <div id="teamBox" style="display:flex;flex-direction:column;gap:12px"></div>
             <div class="msg" id="teamMsg" role="status"></div>
           </div>
-          <div class="blk in snap" style="justify-content:flex-start">
-            <p class="eyebrow">Viernes 4 dic</p>
-            <h2>Agenda</h2>
-            <ul class="agenda" id="agenda"></ul>
+          <div class="blk in snap" style="justify-content:flex-start" aria-labelledby="door-t">
+            <p class="eyebrow">Entrada</p>
+            <h2 id="door-t">Tu QR de entrada</h2>
+            <div class="door-in">
+              <div class="door-qr" id="doorQr" role="img" aria-label="Tu código QR personal de entrada"></div>
+              <div>
+                <p class="small" id="doorState">Enséñalo en la puerta el viernes. La organización lo escanea y te marca como llegada.</p>
+                <p class="small muted">Es personal: no lo compartas.</p>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -655,6 +695,7 @@
       </div>
       <div class="tabs snap" role="tablist" id="adminTabs" aria-label="Secciones">
         <button role="tab" type="button" aria-selected="true" data-a="stats">Estadísticas</button>
+        <button role="tab" type="button" aria-selected="false" data-a="door">Puerta</button>
         <button role="tab" type="button" aria-selected="false" data-a="people">Inscripciones</button>
         <button role="tab" type="button" aria-selected="false" data-a="teams">Entregas</button>
         <button role="tab" type="button" aria-selected="false" data-a="meetup">Meetup</button>
@@ -691,6 +732,18 @@
             <div class="st-pie" id="stPie"></div>
           </figure>
         </div></div>
+      </div>
+      <div class="blk in adm-panel hidden" data-ap="door" style="justify-content:flex-start">
+        <div class="door-wrap">
+          <div class="door-cam" id="doorCam"><video id="scanVid" playsinline muted></video><div class="aim" aria-hidden="true"></div><p class="small" id="scanHint">Toca aquí o pulsa «Abrir cámara» y apunta al QR que te enseñe la persona.</p><div id="scanRes" class="scan-res hidden" role="status" aria-live="assertive"></div></div>
+          <div class="door-side">
+            <div><p class="eyebrow">Han llegado</p><p class="st-hero"><span id="doorCount">0</span><span class="st-of"> / <span id="doorTotal">0</span></span></p></div>
+            <div class="acts" style="margin-top:0"><button class="btn" type="button" id="scanBtn">Abrir cámara →</button></div>
+            <label for="doorQ">Sin QR: busca por nombre o email</label>
+            <input id="doorQ" type="search" autocomplete="off">
+            <ul id="doorList" class="plain door-list"></ul>
+          </div>
+        </div>
       </div>
       <div class="blk in adm-panel hidden" data-ap="people" style="justify-content:flex-start">
         <p id="peopleSum" class="small muted"></p>
@@ -786,6 +839,7 @@
     .observe(document.querySelector('main'), { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class'] });
 })();
 </script>
+<script src="vendor/qrcode.js"></script>
 <script>
 (() => {
   const $ = (s) => document.querySelector(s);
@@ -929,7 +983,7 @@
   function show(id) { ['#auth', '#dash', '#admin'].forEach(s => $(s).classList.toggle('hidden', s !== id));  fitAuth(); placeActions(); }
   // Móvil: "Organización" y "Salir" salen del header y van como botones bajo el cierre de entregas (o bajo el título del panel admin)
   function placeActions() {
-    const btns = [$('#adminToggle'), $('#logout')]; if (!btns[0] || !btns[1]) return;
+    const btns = [$('#scanToggle'), $('#adminToggle'), $('#logout')]; if (btns.some(b => !b)) return;
     let box = $('#cdAct'); if (!box) { box = document.createElement('div'); box.id = 'cdAct'; box.className = 'cd-act'; }
     const mobile = document.querySelector('.page').classList.contains('cs');
     if (!mobile) { const nav = $('.nav .links'); btns.forEach(b => nav.appendChild(b)); box.remove(); return; }
@@ -946,7 +1000,7 @@
     $$('#auth .tabs button').forEach(x => x.setAttribute('aria-selected', String(x.dataset.tab === (v === 'signup' ? 'signup' : 'login'))));
     fitAuth();
   }
-  function showAuth() { show('#auth'); $('#logout').classList.add('hidden'); $('#adminToggle').classList.add('hidden'); }
+  function showAuth() { show('#auth'); $('#logout').classList.add('hidden'); $('#adminToggle').classList.add('hidden'); $('#scanToggle').classList.add('hidden'); stopScan(); }
 
   $$('#auth .tabs button').forEach(b => b.onclick = () => authView(b.dataset.tab));
   function openSignup() { if (/^#(registro|signup)$/.test(location.hash)) { const t = $('#auth .tabs button[data-tab="signup"]'); if (t) t.click(); } }
@@ -1043,7 +1097,7 @@
   }); };
   $('#adminToggle').onclick = () => {
     const inAdmin = !$('#admin').classList.contains('hidden');
-    if (inAdmin) { show('#dash'); $('#adminToggle').textContent = 'Organización'; }
+    if (inAdmin) { stopScan(); show('#dash'); $('#adminToggle').textContent = 'Organización'; }
     else { show('#admin'); $('#adminToggle').textContent = 'Mi vista'; loadAdmin(); }
   };
 
@@ -1054,6 +1108,7 @@
     }
     $('#logout').classList.remove('hidden');
     $('#adminToggle').classList.toggle('hidden', !ME.isAdmin);
+    $('#scanToggle').classList.toggle('hidden', !ME.isAdmin);
     if (TIMER_MODE && ME.isAdmin) { openTimerView(); return; }
     show('#dash'); renderDash();
   }
@@ -1065,18 +1120,7 @@
     $('#announce').classList.toggle('hidden', !c.announcement); $('#announce').textContent = c.announcement || '';
 
     clearInterval(timer);
-    const tick = () => {
-      const now = Date.now(), start = new Date(c.eventStart), end = c.submissionDeadline ? new Date(c.submissionDeadline) : null;
-      let ms = start - now, label = 'Cuenta atrás';
-      if (ms <= 0 && end && end > now) { ms = end - now; label = 'Cierre de entregas en'; }
-      $('#countdown').previousElementSibling.textContent = label;
-      if (ms <= 0) { $('#countdown').textContent = end && end <= now ? 'Entregas cerradas' : '¡En marcha!'; return; }
-      const d = Math.floor(ms / 864e5), h = Math.floor(ms / 36e5) % 24, m = Math.floor(ms / 6e4) % 60, sec = Math.floor(ms / 1e3) % 60;
-      const pad = (n) => String(n).padStart(2, '0');
-      $('#countdown').innerHTML = (d > 0 ? `${d}<small>d</small>` : '') + `${pad(h)}:${pad(m)}:${pad(sec)}`;
-    };
-    tick(); timer = setInterval(tick, 1000);
-    $('#deadlineLine').textContent = c.submissionDeadline ? `Cierre de entregas: ${fmt(c.submissionDeadline)}` : 'Hora de cierre de entregas: la confirmamos pronto.';
+    renderDoor();
 
     const ag = $('#agenda'); ag.replaceChildren();
     if (!c.agenda || !c.agenda.length) ag.append(el('li', { class: 'muted', text: 'La agenda por horas se publica en cuanto esté cerrada.' }));
@@ -1173,11 +1217,115 @@
     } catch (err) { say('#subMsg', err.message); }
   }); };
 
+  // ---------- QR de entrada (participante) ----------
+  const hhmm = (iso) => new Date(iso).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Madrid' });
+  function renderDoor() {
+    const p = ME.profile, box = $('#doorQr');
+    if (!p.doorCode || typeof qrcode !== 'function') { box.textContent = ''; $('#doorState').textContent = 'No hemos podido generar tu QR. Recarga la página.'; return; }
+    const qr = qrcode(0, 'M'); qr.addData('SEA-IN:' + p.doorCode); qr.make();
+    box.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+    $('#doorState').replaceChildren(p.arrivedAt
+      ? el('span', { class: 'door-ok', text: `✓ Llegada registrada a las ${hhmm(p.arrivedAt)}` })
+      : 'Enséñalo en la puerta el viernes. La organización lo escanea y te marca como llegada.');
+  }
+
+  // ---------- puerta (organización) ----------
+  let SCAN = null;
+  function renderDoorList() {
+    const n = PEOPLE.filter(p => p.arrivedAt).length;
+    $('#doorCount').textContent = n; $('#doorTotal').textContent = PEOPLE.length;
+    const q = norm($('#doorQ').value).trim(), ul = $('#doorList'); ul.replaceChildren();
+    if (!q) return;
+    PEOPLE.filter(p => norm([p.name, p.email].join(' ')).includes(q)).slice(0, 20).forEach(p => {
+      const b = el('button', { type: 'button', class: 'btn ' + (p.arrivedAt ? 'ghost' : ''), text: p.arrivedAt ? `Deshacer (${hhmm(p.arrivedAt)})` : 'Ha llegado' });
+      b.onclick = () => arrive({ email: p.email, undo: !!p.arrivedAt });
+      ul.append(el('li', {}, el('span', { text: `${p.name || p.email} · ${p.university || ''}` }), b));
+    });
+  }
+  $('#doorQ').oninput = renderDoorList;
+  async function arrive(body) {
+    const res = $('#scanRes');
+    try {
+      const r = await api('POST', '/admin/arrival', body);
+      const p = PEOPLE.find(x => x.email === r.email); if (p) p.arrivedAt = r.arrivedAt || undefined;
+      renderDoorList(); renderPeople();
+      res.className = 'scan-res ' + (body.undo ? 'warn' : r.already ? 'warn' : 'ok');
+      const head = body.undo ? 'Llegada deshecha' : r.already ? `Ya había entrado a las ${hhmm(r.arrivedAt)}` : '✓ Bienvenida, puede pasar';
+      const undo = el('button', { type: 'button', class: 'btn sm', text: 'Deshacer' });
+      undo.onclick = () => arrive({ email: r.email, undo: true });
+      res.replaceChildren(el('p', { class: 'eyebrow', text: head }), el('b', { text: r.name || r.email }),
+        el('span', { class: 'small', text: [r.university, r.team && ('Equipo ' + r.team)].filter(Boolean).join(' · ') }),
+        ...(r.arrivedAt && !r.already ? [el('div', { class: 'acts' }, undo)] : []));
+      if (navigator.vibrate) navigator.vibrate(r.already ? [80, 60, 80] : 120);
+    } catch (e) {
+      res.className = 'scan-res err'; res.replaceChildren(el('p', { class: 'eyebrow', text: 'No vale' }), el('b', { text: e.message }));
+      if (navigator.vibrate) navigator.vibrate([200, 80, 200]);
+    }
+  }
+  function loadScript(src) { return new Promise((ok, ko) => { const s = el('script', { src }); s.onload = ok; s.onerror = ko; document.head.append(s); }); }
+  async function startScan() {
+    if (SCAN) return;
+    const hint = $('#scanHint'), vid = $('#scanVid');
+    if (!navigator.mediaDevices?.getUserMedia) { hint.textContent = 'Este navegador no deja usar la cámara. Usa la búsqueda por nombre.'; return; }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+      SCAN = { stream, last: '', lastAt: 0, busy: false };
+      vid.srcObject = stream; await vid.play(); $('#doorCam').classList.add('on'); $('#scanBtn').textContent = 'Cerrar cámara';
+      let detect;
+      if ('BarcodeDetector' in window && (await BarcodeDetector.getSupportedFormats()).includes('qr_code')) {
+        const bd = new BarcodeDetector({ formats: ['qr_code'] });
+        detect = async () => ((await bd.detect(vid))[0] || {}).rawValue;
+      } else {
+        if (typeof jsQR !== 'function') await loadScript('vendor/jsQR.js');
+        const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+        detect = async () => {
+          const w = vid.videoWidth, h = vid.videoHeight; if (!w) return;
+          const k = Math.min(1, 640 / Math.max(w, h)); cv.width = w * k; cv.height = h * k;
+          cx.drawImage(vid, 0, 0, cv.width, cv.height);
+          return (jsQR(cx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: 'dontInvert' }) || {}).data;
+        };
+      }
+      const loop = async () => {
+        if (!SCAN || SCAN.stream !== stream) return;
+        if (!SCAN.busy && vid.readyState >= 2) {
+          SCAN.busy = true;
+          try {
+            const v = await detect();
+            if (v && (v !== SCAN.last || Date.now() - SCAN.lastAt > 4000)) {
+              SCAN.last = v; SCAN.lastAt = Date.now();
+              if (v.startsWith('SEA-IN:')) await arrive({ code: v });
+              else { $('#scanRes').className = 'scan-res err'; $('#scanRes').replaceChildren(el('p', { class: 'eyebrow', text: 'No vale' }), el('b', { text: 'Este QR no es una entrada del hackathon' })); }
+            }
+          } catch {}
+          if (SCAN) SCAN.busy = false;
+        }
+        setTimeout(loop, 150);
+      };
+      loop();
+    } catch (e) {
+      stopScan();
+      hint.textContent = e && e.name === 'NotAllowedError' ? 'Sin permiso para la cámara. Actívalo en el navegador o usa la búsqueda por nombre.' : 'No se pudo abrir la cámara. Usa la búsqueda por nombre.';
+    }
+  }
+  function stopScan() {
+    if (SCAN) SCAN.stream.getTracks().forEach(t => t.stop());
+    SCAN = null; const v = $('#scanVid'); if (v) v.srcObject = null;
+    $('#doorCam')?.classList.remove('on'); if ($('#scanBtn')) $('#scanBtn').textContent = 'Abrir cámara →';
+  }
+  $('#scanBtn').onclick = () => SCAN ? stopScan() : startScan();
+  $('#doorCam').addEventListener('click', (e) => { if (!SCAN && !e.target.closest('button')) startScan(); });
+  $('#scanToggle').onclick = () => {
+    if ($('#admin').classList.contains('hidden')) { show('#admin'); $('#adminToggle').textContent = 'Mi vista'; loadAdmin(); }
+    $('#adminTabs button[data-a="door"]').click(); startScan();
+  };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopScan(); });
+
   // ---------- admin ----------
   let PEOPLE = [];
   $$('#adminTabs button').forEach(b => b.onclick = () => {
     $$('#adminTabs button').forEach(x => x.setAttribute('aria-selected', x === b)); setTimeout(fitAdmin, 0);
     $$('[data-ap]').forEach(p => p.classList.toggle('hidden', p.dataset.ap !== b.dataset.a));
+    if (b.dataset.a !== 'door') stopScan(); else renderDoorList();
   });
   const yn = (v) => v ? '✓' : '–';
   function table(tbl, head, rows) {
@@ -1189,10 +1337,10 @@
   function renderPeople() {
     const q = norm($('#peopleQ').value);
     const rows = PEOPLE.filter(p => !q || norm([p.name, p.email, p.university, TNAME[p.teamId]].join(' ')).includes(q));
-    table($('#peopleTbl'), ['Registro', 'Nombre', 'Email', 'Uni', 'Equipo', 'Meetup', 'Builder Center', 'AWS', 'IA'],
+    table($('#peopleTbl'), ['Registro', 'Nombre', 'Email', 'Uni', 'Equipo', 'Meetup', 'Builder Center', 'AWS', 'IA', 'Llegada'],
       rows.map(p => [fmt(p.createdAt), p.name, p.email, p.university, TNAME[p.teamId] || '', yn(p.meetupVerified),
         p.builderCenterUrl ? el('a', { href: p.builderCenterUrl, target: '_blank', rel: 'noopener', text: 'perfil' }) : '–',
-        p.awsCheck ? (AWSOK(p) ? '✓ ' : '✗ ') + fmt(p.awsCheck.at) : yn(p.awsReady), yn(p.aiReady)]));
+        p.awsCheck ? (AWSOK(p) ? '✓ ' : '✗ ') + fmt(p.awsCheck.at) : yn(p.awsReady), yn(p.aiReady), p.arrivedAt ? hhmm(p.arrivedAt) : '–']));
   }
   $('#peopleQ').oninput = renderPeople;
   function renderAdmins(admins) {
@@ -1415,7 +1563,7 @@
     const today = new Date().toLocaleDateString('es-ES', { timeZone: 'Europe/Madrid' });
     const newToday = participants.filter(p => p.createdAt && new Date(p.createdAt).toLocaleDateString('es-ES', { timeZone: 'Europe/Madrid' }) === today).length;
     $('#peopleSum').textContent = `${participants.length} registrados (${newToday} hoy) · ${participants.filter(p => p.meetupVerified).length} en Meetup · ${participants.filter(p => AWSOK(p) || p.awsReady).length} con AWS listo · ${participants.filter(p => p.teamId).length} en equipo`;
-    renderPeople();
+    renderPeople(); renderDoorList();
     const link = (u) => u ? el('a', { href: u, target: '_blank', rel: 'noopener', text: 'abrir' }) : '–';
     const subs = teams.filter(t => t.submission);
     $('#teamsSum').textContent = `${teams.length} equipos · ${subs.length} entregas`;
@@ -1456,7 +1604,7 @@
   }
   window.addEventListener('resize', fitAdmin);
   $('#csvBtn').onclick = () => {
-    const cols = ['createdAt', 'name', 'email', 'university', 'teamId', 'meetupVerified', 'builderCenterUrl', 'awsReady', 'aiReady'];
+    const cols = ['createdAt', 'name', 'email', 'university', 'teamId', 'meetupVerified', 'builderCenterUrl', 'awsReady', 'aiReady', 'arrivedAt'];
     const q = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
     const lines = [cols.concat('awsAccount', 'awsCheckAt', 'awsResults').join(',')].concat(PEOPLE.map(p =>
       cols.map(k => q(p[k])).concat(q(p.awsCheck?.accountId), q(p.awsCheck?.at), q(JSON.stringify(p.awsCheck?.results || {}))).join(',')));

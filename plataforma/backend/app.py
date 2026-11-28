@@ -7,6 +7,7 @@ Modelo de datos (tabla unica):
   TEAM#<id>      / META     equipo, miembros (set), entrega
   CODE#<code>    / TEAM     codigo de union -> id de equipo
   CONFIG         / EVENT    agenda, enlaces, fechas (editable por admins)
+  DOOR#<code>    / USER     codigo del QR de entrada -> email (lo escanea la organizacion en la puerta)
 """
 import json
 import os
@@ -44,6 +45,8 @@ EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 EMAIL_FIND = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 URL_RE = re.compile(r"^https://[^\s<>\"']{4,400}$")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,64}$")
+DOOR_RE = re.compile(r"^[A-Za-z0-9_-]{16,40}$")
+DOOR_PREFIX = "SEA-IN:"  # el QR lleva "SEA-IN:<codigo>"
 
 # Lo que no esta confirmado se deja vacio: los admins lo rellenan desde el panel.
 DEFAULT_CONFIG = {
@@ -397,6 +400,26 @@ def team_view(team_id, with_emails=False):
             "members": names, "submission": team.get("submission")}
 
 
+def ensure_door_code(email, p):
+    """Codigo personal e impredecible para el QR de entrada. Se crea la primera vez que la persona abre su panel."""
+    if p.get("doorCode"):
+        return p["doorCode"]
+    code = secrets.token_urlsafe(18)
+    try:
+        tx([
+            ("Put", {"Item": {"PK": f"DOOR#{code}", "SK": "USER", "email": email, "createdAt": now_iso()},
+                     "ConditionExpression": "attribute_not_exists(PK)"}),
+            ("Update", {"Key": {"PK": f"USER#{email}", "SK": "PROFILE"},
+                        "UpdateExpression": "SET doorCode = :c",
+                        "ConditionExpression": "attribute_exists(PK) AND attribute_not_exists(doorCode)",
+                        "ExpressionAttributeValues": {":c": code}}),
+        ])
+        return code
+    except ClientError:
+        # otra peticion lo creo a la vez: usamos el que quedo guardado
+        return (get_profile(email) or {}).get("doorCode", "")
+
+
 def get_me(event):
     claims = claims_of(event)
     email = email_of(claims)
@@ -405,6 +428,7 @@ def get_me(event):
         raise HttpError(404, "No encontramos tu inscripcion. Registrate primero.")
     cfg = get_config()
     team = team_view(p["teamId"], with_emails=True) if p.get("teamId") else None
+    p["doorCode"] = ensure_door_code(email, p)
     p = {k: v for k, v in p.items() if k not in ("PK", "SK", "GSI1PK", "GSI1SK")}
     return resp(200, {
         "profile": p, "team": team, "config": cfg, "isAdmin": is_admin(claims),
@@ -562,7 +586,7 @@ def admin_participants(event):
     require_admin(event)
     users = query_all("USERS")
     for u in users:
-        for k in ("PK", "SK", "GSI1PK", "GSI1SK", "checkToken"):
+        for k in ("PK", "SK", "GSI1PK", "GSI1SK", "checkToken", "doorCode"):
             u.pop(k, None)
     return resp(200, {"participants": users})
 
@@ -597,6 +621,41 @@ def admin_set(event):
             raise HttpError(400, "No puedes quitarte a ti mismo")
         table.delete_item(Key={"PK": f"ADMIN#{e}", "SK": "ADMIN"})
     return admin_list(event)
+
+
+def admin_arrival(event):
+    """Puerta: la organizacion escanea el QR (code) o busca a la persona (email) y marca que ha llegado."""
+    require_admin(event)
+    me = email_of(claims_of(event))
+    data = body_of(event)
+    code = str(data.get("code") or "").strip()
+    if code.startswith(DOOR_PREFIX):
+        code = code[len(DOOR_PREFIX):]
+    if code:
+        if not DOOR_RE.match(code):
+            raise HttpError(400, "Este QR no es de la entrada del hackathon")
+        ref = table.get_item(Key={"PK": f"DOOR#{code}", "SK": "USER"}).get("Item")
+        if not ref:
+            raise HttpError(404, "QR desconocido: no es de ninguna persona inscrita")
+        email = ref["email"]
+    else:
+        email = str(data.get("email") or "").strip().lower()
+        if not EMAIL_RE.match(email):
+            raise HttpError(400, "Falta el QR o el email")
+    p = get_profile(email)
+    if not p:
+        raise HttpError(404, "Esta persona no tiene inscripcion")
+    already = bool(p.get("arrivedAt"))
+    key = {"PK": f"USER#{email}", "SK": "PROFILE"}
+    if data.get("undo"):
+        u = table.update_item(Key=key, UpdateExpression="REMOVE arrivedAt, arrivedBy", ReturnValues="ALL_NEW")["Attributes"]
+    else:
+        u = table.update_item(Key=key, UpdateExpression="SET arrivedAt = if_not_exists(arrivedAt, :t), arrivedBy = if_not_exists(arrivedBy, :b)",
+                              ExpressionAttributeValues={":t": now_iso(), ":b": me}, ReturnValues="ALL_NEW")["Attributes"]
+    team = team_view(u["teamId"]) if u.get("teamId") else None
+    return resp(200, {"email": email, "name": u.get("name", ""), "university": u.get("university", ""),
+                      "team": (team or {}).get("name") or "", "arrivedAt": u.get("arrivedAt"),
+                      "already": already and not data.get("undo"), "meetupVerified": bool(u.get("meetupVerified"))})
 
 
 def admin_teams(event):
@@ -718,6 +777,7 @@ ROUTES = {
     ("GET", "/api/admin/admins"): admin_list,
     ("POST", "/api/admin/admins"): admin_set,
     ("POST", "/api/admin/allowlist"): admin_allowlist,
+    ("POST", "/api/admin/arrival"): admin_arrival,
     ("PUT", "/api/admin/config"): admin_config,
 }
 
