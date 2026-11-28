@@ -225,8 +225,9 @@
   /* QR de entrada (Ivan 28 nov) */
   .door-qr { width: 208px; max-width: 100%; aspect-ratio: 1; background: var(--white, #fff); box-shadow: inset 0 0 0 1px var(--line); padding: 8px; box-sizing: border-box; }
   .door-qr svg { display: block; width: 100%; height: 100%; }
-  .door-in { display: flex; gap: 24px; align-items: center; flex-wrap: wrap; }
+  .door-in { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; margin-top: 16px; }
   .door-in > div:last-child { flex: 1 1 180px; display: flex; flex-direction: column; gap: 8px; }
+  .door-in p { margin: 0; }
   .door-ok { font-family: var(--mono); font-weight: 700; }
   .door-wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; flex: 1 1 auto; min-height: 0; }
   .cs .door-wrap { grid-template-columns: 1fr; gap: 16px; flex: none; }
