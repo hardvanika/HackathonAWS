@@ -199,6 +199,8 @@ Resources:
         AdminListAdmins: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: GET, Path: /api/admin/admins}}
         AdminSetAdmin: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: POST, Path: /api/admin/admins}}
         AdminAllowlist: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: POST, Path: /api/admin/allowlist}}
+        AdminArrival: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: POST, Path: /api/admin/arrival}}
+        AdminArrival: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: POST, Path: /api/admin/arrival}}
         AdminConfig: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: PUT, Path: /api/admin/config}}
 
   # ---------- Web ----------
