@@ -19,11 +19,11 @@ Parameters:
   DomainName:
     Type: String
     Default: ''
-    Description: Opcional. Dominio propio (p.ej. hackathon.dominio.es). Vacio = se usa la URL de CloudFront.
+    Description: Opcional. Dominio propio (p.ej. seabuilds.com). Se sirve tambien www.<dominio>, que redirige al dominio. Vacio = solo la URL de CloudFront.
   CertificateArn:
     Type: String
     Default: ''
-    Description: Opcional. Certificado ACM en us-east-1 para DomainName.
+    Description: Opcional. Certificado ACM en us-east-1 para DomainName y www.DomainName (lo crea dominio.sh).
   HostedZoneId:
     Type: String
     Default: ''
@@ -217,16 +217,28 @@ Resources:
               StringEquals:
                 AWS:SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}
 
-  # /app/ -> /app/index.html
+  # www.<dominio> -> <dominio> (301) y /app/ -> /app/index.html
   IndexRewrite:
     Type: AWS::CloudFront::Function
     Properties:
       Name: !Sub hackathon-${Stage}-index
       AutoPublish: true
       FunctionConfig: {Comment: subdir index, Runtime: cloudfront-js-2.0}
-      FunctionCode: |
+      FunctionCode: !Sub |
         function handler(event) {
           var r = event.request;
+          var host = r.headers.host ? r.headers.host.value : '';
+          if ('${DomainName}' && host === 'www.${DomainName}') {
+            var qs = Object.keys(r.querystring).map(function (k) {
+              var v = r.querystring[k];
+              return v.value ? k + '=' + v.value : k;
+            }).join('&');
+            return {
+              statusCode: 301,
+              statusDescription: 'Moved Permanently',
+              headers: {location: {value: 'https://${DomainName}' + r.uri + (qs ? '?' + qs : '')}}
+            };
+          }
           if (r.uri.endsWith('/')) r.uri += 'index.html';
           else if (!r.uri.includes('.')) r.uri += '/index.html';
           return r;
@@ -240,8 +252,9 @@ Resources:
         Comment: Hackathon AWS SBG UC3M x SEA
         PriceClass: PriceClass_100
         HttpVersion: http2and3
+        IPV6Enabled: true
         DefaultRootObject: index.html
-        Aliases: !If [HasDomain, [!Ref DomainName], !Ref AWS::NoValue]
+        Aliases: !If [HasDomain, [!Ref DomainName, !Sub 'www.${DomainName}'], !Ref AWS::NoValue]
         ViewerCertificate: !If
           - HasDomain
           - {AcmCertificateArn: !Ref CertificateArn, SslSupportMethod: sni-only, MinimumProtocolVersion: TLSv1.2_2021}
@@ -271,16 +284,25 @@ Resources:
             CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad          # Managed-CachingDisabled
             OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # Managed-AllViewerExceptHostHeader
 
-  DnsRecord:
-    Type: AWS::Route53::RecordSet
+  # A + AAAA (alias a CloudFront) para el dominio y www
+  DnsRecords:
+    Type: AWS::Route53::RecordSetGroup
     Condition: HasZone
     Properties:
       HostedZoneId: !Ref HostedZoneId
-      Name: !Ref DomainName
-      Type: A
-      AliasTarget:
-        DNSName: !GetAtt Distribution.DomainName
-        HostedZoneId: Z2FDTNDATAQYW2   # zona fija de CloudFront
+      RecordSets:
+        - Name: !Ref DomainName
+          Type: A
+          AliasTarget: {DNSName: !GetAtt Distribution.DomainName, HostedZoneId: Z2FDTNDATAQYW2}   # zona fija de CloudFront
+        - Name: !Ref DomainName
+          Type: AAAA
+          AliasTarget: {DNSName: !GetAtt Distribution.DomainName, HostedZoneId: Z2FDTNDATAQYW2}
+        - Name: !Sub www.${DomainName}
+          Type: A
+          AliasTarget: {DNSName: !GetAtt Distribution.DomainName, HostedZoneId: Z2FDTNDATAQYW2}
+        - Name: !Sub www.${DomainName}
+          Type: AAAA
+          AliasTarget: {DNSName: !GetAtt Distribution.DomainName, HostedZoneId: Z2FDTNDATAQYW2}
 
   # Plantilla que los participantes lanzan en SU cuenta (CloudFormation exige una URL de S3)
   CheckerBucket:
@@ -310,6 +332,8 @@ Outputs:
     Value: !If [HasDomain, !Sub 'https://${DomainName}', !Sub 'https://${Distribution.DomainName}']
   DistributionId:
     Value: !Ref Distribution
+  CloudFrontUrl:
+    Value: !Sub 'https://${Distribution.DomainName}'
   SiteBucket:
     Value: !Ref SiteBucket
   CheckerBucket:

@@ -6,6 +6,12 @@ export REGION=eu-north-1
 # En el portátil usa el perfil default; en GitHub Actions las credenciales vienen del rol OIDC.
 [[ -z "${GITHUB_ACTIONS:-}" ]] && export AWS_PROFILE=default
 STACK=hackathon-plataforma
+CLOUDFRONT_URL=https://db1470yzxtmai.cloudfront.net/   # sigue funcionando siempre (QR de los pósters)
+# Dominio propio: certificado ACM (us-east-1) + alias en CloudFront + registros en Route 53.
+# Si el certificado aún no está emitido, se despliega solo en la URL de CloudFront.
+export DOMAIN="${DOMAIN-seabuilds.com}"
+source "$(dirname "$0")/dominio.sh"
+SITE_URL=$([[ -n "${DOMAIN:-}" ]] && echo "https://$DOMAIN/" || echo "$CLOUDFRONT_URL")
 TABLE=$(aws cloudformation describe-stack-resources --stack-name "$STACK" --region "$REGION" \
   --query "StackResources[?ResourceType=='AWS::DynamoDB::Table'].PhysicalResourceId | [0]" --output text)
 echo "Tabla: $TABLE"
@@ -20,7 +26,7 @@ aws dynamodb update-item --region "$REGION" --table-name "$TABLE" \
     ":loc": {"S": "UC3M, campus de Puerta de Toledo, aula 0.A.07"},
     ":d": {"S": "2026-12-04T20:00:00+01:00"},
     ":l": {"M": {
-      "website": {"S": "https://db1470yzxtmai.cloudfront.net/"},
+      "website": {"S": "'"$SITE_URL"'"},
       "meetup": {"S": "https://www.meetup.com/aws-sbg-at-charles-iii-univ-of-madrid-colmenarejo-campus/events/317598343/"},
       "whatsapp": {"S": "https://chat.whatsapp.com/IuoL9mjiGwz3IfgPREzg9T"},
       "builderCenter": {"S": "https://builder.aws.com"},
@@ -37,4 +43,5 @@ ADMIN_EMAILS=$(aws cloudformation describe-stacks --stack-name "$STACK" --region
 [[ -n "${GITHUB_ACTIONS:-}" && -n "$ADMIN_EMAILS" ]] && echo "::add-mask::$ADMIN_EMAILS"
 export ADMIN_EMAILS
 bash deploy.sh
-echo "Listo: https://db1470yzxtmai.cloudfront.net/"
+echo "Listo: $SITE_URL"
+[[ -n "${DOMAIN:-}" ]] && echo "También: https://www.$DOMAIN/ (redirige) y $CLOUDFRONT_URL"
