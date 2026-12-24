@@ -52,7 +52,7 @@ out() { aws cloudformation describe-stacks --stack-name "$STACK" --query "Stacks
 
 SITE=$(mktemp -d); trap 'rm -rf "$SITE"' EXIT
 cp -r "$WEB/home/." "$SITE/"
-for d in profile event-admin; do [[ -d "$WEB/$d" ]] && cp -r "$WEB/$d" "$SITE/$d"; done
+for d in profile event-admin site-edit; do [[ -d "$WEB/$d" ]] && cp -r "$WEB/$d" "$SITE/$d"; done
 cp web/sea-api.js "$SITE/"
 BUCKET=$(out SiteBucket)
 # Las páginas y los scripts se piden de nuevo cada vez; fotos y letras se guardan un día
