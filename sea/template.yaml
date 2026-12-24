@@ -1,0 +1,298 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Plataforma de SEA, aparte de la del hackathon. S3 + CloudFront (web), Cognito (cuentas),
+  API Gateway + Lambda + DynamoDB (datos), SES (correo) y una tarea cada hora (recordatorios, Luma, reservas).
+
+Parameters:
+  Stage: {Type: String, Default: pruebas, AllowedPattern: '[a-z]{2,12}'}
+  AdminEmails: {Type: String, Default: '', NoEcho: true, Description: 'Emails con permiso total, separados por comas.'}
+  SesFrom: {Type: String, Default: '', Description: 'Remitente verificado en SES. Vacío = no se manda correo.'}
+  SesIdentityArn: {Type: String, Default: '', Description: 'Solo si SES ya está fuera del modo de prueba. Vacío = Cognito manda los códigos con su remitente (50 al día).'}
+  NotifyEmail: {Type: String, Default: '', Description: 'Email que recibe los formularios de la web.'}
+  RealPayments: {Type: String, Default: 'false', AllowedValues: ['true', 'false'], Description: 'Con false solo se aceptan claves de prueba de Stripe.'}
+
+Conditions:
+  CognitoSes: !Not [!Equals [!Ref SesIdentityArn, '']]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [arm64]
+    MemorySize: 512
+    CodeUri: .build/
+    Environment:
+      Variables:
+        TABLE: !Ref Table
+        USER_POOL_ID: !Ref UserPool
+        USER_POOL_CLIENT_ID: !Ref UserPoolClient
+        MEDIA_BUCKET: !Ref MediaBucket
+        ADMIN_EMAILS: !Ref AdminEmails
+        SES_FROM: !Ref SesFrom
+        NOTIFY_EMAIL: !Ref NotifyEmail
+        REAL_PAYMENTS: !Ref RealPayments
+        SSM_PREFIX: !Sub /sea/${Stage}
+
+Resources:
+  # La dirección de la web va por aquí y no como variable: la función y CloudFront dependerían uno del otro
+  SiteParam:
+    Type: AWS::SSM::Parameter
+    Properties: {Type: String, Name: !Sub '/sea/${Stage}/site_url', Value: !Sub 'https://${Distribution.DomainName}'}
+
+  Table:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: PK, AttributeType: S}
+        - {AttributeName: SK, AttributeType: S}
+        - {AttributeName: GSI1PK, AttributeType: S}
+        - {AttributeName: GSI1SK, AttributeType: S}
+      KeySchema:
+        - {AttributeName: PK, KeyType: HASH}
+        - {AttributeName: SK, KeyType: RANGE}
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - {AttributeName: GSI1PK, KeyType: HASH}
+            - {AttributeName: GSI1SK, KeyType: RANGE}
+          Projection: {ProjectionType: ALL}
+      TimeToLiveSpecification: {AttributeName: expires, Enabled: true}
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+      SSESpecification: {SSEEnabled: true}
+
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      UserPoolName: !Sub sea-${Stage}
+      UserPoolTier: ESSENTIALS
+      UsernameAttributes: [email]
+      UsernameConfiguration: {CaseSensitive: false}
+      AutoVerifiedAttributes: [email]
+      UserAttributeUpdateSettings: {AttributesRequireVerificationBeforeUpdate: [email]}
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: false
+          RequireUppercase: false
+          RequireNumbers: false
+          RequireSymbols: false
+      EmailConfiguration: !If
+        - CognitoSes
+        - {EmailSendingAccount: DEVELOPER, SourceArn: !Ref SesIdentityArn, From: !Sub 'SEA <${SesFrom}>'}
+        - {EmailSendingAccount: COGNITO_DEFAULT}
+      VerificationMessageTemplate:
+        DefaultEmailOption: CONFIRM_WITH_CODE
+        EmailSubject: Your SEA code
+        EmailMessage: >-
+          <div style="background:#fff;padding:32px 16px;font-family:Archivo,Arial,sans-serif;color:#0A0A0A"><div style="max-width:520px;margin:0 auto">
+          <div style="height:6px;background:#FF4B2B"></div><h1 style="font-size:26px;margin:28px 0 18px">Your code</h1>
+          <p style="font-size:16px;line-height:1.55">Write it on the SEA website to confirm your email or to choose a new password.</p>
+          <p style="font-size:34px;font-weight:700;letter-spacing:.16em">{####}</p>
+          <p style="font-size:13px;color:#555">If this was not you, ignore this email.</p></div></div>
+      AccountRecoverySetting:
+        RecoveryMechanisms: [{Name: verified_email, Priority: 1}]
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: web
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      WriteAttributes: [email]
+      ReadAttributes: [email, email_verified]
+      IdTokenValidity: 1
+      AccessTokenValidity: 1
+      RefreshTokenValidity: 30
+      TokenValidityUnits: {IdToken: hours, AccessToken: hours, RefreshToken: days}
+
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DefaultRouteSettings: {ThrottlingBurstLimit: 100, ThrottlingRateLimit: 50}
+      Auth:
+        DefaultAuthorizer: Cognito
+        Authorizers:
+          Cognito:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}
+              audience: [!Ref UserPoolClient]
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.handler
+      Timeout: 28
+      Environment:
+        Variables: {JOBS_FUNCTION: !Ref JobsFunction}
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref Table}
+        - LambdaInvokePolicy: {FunctionName: !Ref JobsFunction}
+        - Statement:
+            - {Effect: Allow, Action: 'cognito-idp:AdminDeleteUser', Resource: !GetAtt UserPool.Arn}
+            - {Effect: Allow, Action: ['s3:PutObject', 's3:DeleteObject'], Resource: !Sub '${MediaBucket.Arn}/media/*'}
+            - {Effect: Allow, Action: 's3:ListBucket', Resource: !GetAtt MediaBucket.Arn}
+            - {Effect: Allow, Action: 'ses:SendEmail', Resource: !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:*'}
+            - {Effect: Allow, Action: 'ssm:GetParametersByPath', Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/sea/${Stage}'}
+      Events:
+        # Todo lo demás exige haber entrado; la función comprueba después el permiso de cada persona
+        Any: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: ANY, Path: '/api/{proxy+}'}}
+        Config: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: GET, Path: /api/config, Auth: {Authorizer: NONE}}}
+        Forms: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: POST, Path: /api/forms, Auth: {Authorizer: NONE}}}
+        News: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: POST, Path: /api/newsletter, Auth: {Authorizer: NONE}}}
+        NewsConfirm: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: GET, Path: /api/newsletter/confirm, Auth: {Authorizer: NONE}}}
+        UnsubPage: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: GET, Path: /api/newsletter/unsubscribe, Auth: {Authorizer: NONE}}}
+        Unsub: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: POST, Path: /api/newsletter/unsubscribe, Auth: {Authorizer: NONE}}}
+        Events: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: GET, Path: /api/events, Auth: {Authorizer: NONE}}}
+        Ics: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: GET, Path: /api/calendar.ics, Auth: {Authorizer: NONE}}}
+        MyIcs: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: GET, Path: /api/my.ics, Auth: {Authorizer: NONE}}}
+        Sheet: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: GET, Path: /api/sheet.csv, Auth: {Authorizer: NONE}}}
+        Pass: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: GET, Path: /api/pass.pkpass, Auth: {Authorizer: NONE}}}
+        Stripe: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: POST, Path: /api/stripe/webhook, Auth: {Authorizer: NONE}}}
+
+  JobsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.jobs
+      Timeout: 900
+      EventInvokeConfig: {MaximumRetryAttempts: 0}   # un aviso a medias no se manda dos veces
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref Table}
+        - Statement:
+            - {Effect: Allow, Action: 'ses:SendEmail', Resource: !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:*'}
+            - {Effect: Allow, Action: 'ssm:GetParametersByPath', Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/sea/${Stage}'}
+      Events:
+        Hourly: {Type: ScheduleV2, Properties: {ScheduleExpression: rate(1 hour)}}
+
+  ApiLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub '/aws/lambda/${ApiFunction}', RetentionInDays: 30}
+  JobsLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub '/aws/lambda/${JobsFunction}', RetentionInDays: 30}
+
+  SiteBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+
+  # Fotos de perfil: cubo propio, para que publicar la web nunca las borre
+  MediaBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      CorsConfiguration:
+        CorsRules: [{AllowedMethods: [POST], AllowedOrigins: ['*'], AllowedHeaders: ['*'], MaxAge: 3600}]
+
+  OAC:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig: {Name: !Sub 'sea-${Stage}-oac', OriginAccessControlOriginType: s3, SigningBehavior: always, SigningProtocol: sigv4}
+
+  SitePolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref SiteBucket
+      PolicyDocument:
+        Statement:
+          - Effect: Allow
+            Principal: {Service: cloudfront.amazonaws.com}
+            Action: s3:GetObject
+            Resource: !Sub ${SiteBucket.Arn}/*
+            Condition: {StringEquals: {AWS:SourceArn: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}'}}
+
+  MediaPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref MediaBucket
+      PolicyDocument:
+        Statement:
+          - Effect: Allow
+            Principal: {Service: cloudfront.amazonaws.com}
+            Action: s3:GetObject
+            Resource: !Sub ${MediaBucket.Arn}/media/*
+            Condition: {StringEquals: {AWS:SourceArn: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}'}}
+
+  IndexRewrite:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub sea-${Stage}-index
+      AutoPublish: true
+      FunctionConfig: {Comment: carpeta a index.html, Runtime: cloudfront-js-2.0}
+      # /profile redirige a /profile/ para que las rutas relativas de la página funcionen
+      FunctionCode: |
+        function handler(event) {
+          var r = event.request, q = [], k;
+          if (r.uri.endsWith('/')) { r.uri += 'index.html'; return r; }
+          if (r.uri.split('/').pop().includes('.')) return r;
+          for (k in r.querystring) q.push(k + '=' + r.querystring[k].value);
+          return {statusCode: 302, statusDescription: 'Found',
+                  headers: {location: {value: r.uri.replace(/^\/+/, '/') + '/' + (q.length ? '?' + q.join('&') : '')}}};
+        }
+
+  # La versión de pruebas no debe salir en buscadores
+  Headers:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub sea-${Stage}-headers
+        SecurityHeadersConfig:
+          ContentTypeOptions: {Override: true}
+          FrameOptions: {FrameOption: DENY, Override: true}
+          ReferrerPolicy: {ReferrerPolicy: strict-origin-when-cross-origin, Override: true}
+          StrictTransportSecurity: {AccessControlMaxAgeSec: 31536000, Override: true}
+        CustomHeadersConfig:
+          Items: [{Header: X-Robots-Tag, Value: noindex, Override: true}]
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub SEA ${Stage}
+        PriceClass: PriceClass_100
+        HttpVersion: http2and3
+        DefaultRootObject: index.html
+        Origins:
+          - {Id: site, DomainName: !GetAtt SiteBucket.RegionalDomainName, OriginAccessControlId: !GetAtt OAC.Id, S3OriginConfig: {OriginAccessIdentity: ''}}
+          - {Id: media, DomainName: !GetAtt MediaBucket.RegionalDomainName, OriginAccessControlId: !GetAtt OAC.Id, S3OriginConfig: {OriginAccessIdentity: ''}}
+          - Id: api
+            DomainName: !Sub ${Api}.execute-api.${AWS::Region}.amazonaws.com
+            CustomOriginConfig: {OriginProtocolPolicy: https-only, OriginSSLProtocols: [TLSv1.2]}
+        DefaultCacheBehavior:
+          TargetOriginId: site
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6          # CachingOptimized
+          ResponseHeadersPolicyId: !Ref Headers
+          FunctionAssociations: [{EventType: viewer-request, FunctionARN: !GetAtt IndexRewrite.FunctionMetadata.FunctionARN}]
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad        # CachingDisabled
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # AllViewerExceptHostHeader
+            ResponseHeadersPolicyId: !Ref Headers
+          - PathPattern: /media/*
+            TargetOriginId: media
+            ViewerProtocolPolicy: https-only
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+            ResponseHeadersPolicyId: !Ref Headers
+
+Outputs:
+  SiteUrl: {Value: !Sub 'https://${Distribution.DomainName}'}
+  DistributionId: {Value: !Ref Distribution}
+  SiteBucket: {Value: !Ref SiteBucket}
+  TableName: {Value: !Ref Table}
+  JobsFunction: {Value: !Ref JobsFunction}
