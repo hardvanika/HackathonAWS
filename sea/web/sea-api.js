@@ -213,6 +213,9 @@
     deleteCv: () => call('DELETE', '/me/cv'),
     cvUrl: id => call('GET', id ? `/talent/requests/${q(id)}/cv` : '/me/cv'),
     saveTalent: (id, saved) => call('PUT', `/talent/${q(id)}/saved`, {saved}),
+    talentReview: () => call('GET', '/talent/review'),
+    reviewTalent: (id, status, note) => call('PUT', `/talent/${q(id)}/review`, {status, note: note || ''}),
+    reviewCompany: (id, status) => call('PUT', `/talent/companies/${q(id)}`, {status}),
     talentRequests: async () => (await call('GET', '/talent/requests')).requests,
     askTalent: (id, d) => call('POST', `/talent/${q(id)}/requests`, d),
     answerTalent: (id, status) => call('PUT', `/talent/requests/${q(id)}`, {status})

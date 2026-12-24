@@ -337,6 +337,53 @@ def cv(api, who, data=b"%PDF-1.4 /Type /Pages /Type /Page x", code=200):
     return api("PUT", "/me/cv", {"key": p["fields"]["key"], "name": "mi cv.pdf"}, who, code=code)
 
 
+def test_revision_de_talento(api, monkeypatch):
+    mails = []
+    monkeypatch.setattr(api.mod.correo, "send", lambda to, subject, *a, **k: mails.append((to, subject)) or True)
+    api.user("ana")
+    api("PUT", "/me", {"partnersOk": True}, "ana")
+    cv(api, "ana")
+    form = {"kind": "company", "company": "Acme", "name": "Leo", "email": "acme@sea.test", "message": "Hola", "consent": True}
+    api("POST", "/forms", form)
+    api("GET", "/talent/review", who="ana", code=403)
+    r = api("GET", "/talent/review", who="jefe")
+    assert [(x["name"], x["review"]["status"]) for x in r["people"]] == [("Ana Pérez", "pending")]
+    assert not {"email", "cv", "phone"} & set(r["people"][0])
+    co = r["companies"][0]
+    assert (co["company"], co["status"]) == ("Acme", "pending")
+    api("PUT", f"/talent/companies/{co['id']}", {"status": "approved"}, "ana", code=403)
+    api("PUT", f"/talent/companies/{co['id']}", {"status": "approved"}, "jefe")
+    assert api("GET", "/me", who="acme")["role"] == "company"
+    seen = lambda: [x["name"] for x in api("GET", "/talent", who="acme")["members"]]
+    look = lambda status, note="", who="jefe", code=200: api("PUT", "/talent/id-ana/review", {"status": status, "note": note}, who, code=code)
+    assert seen() == []
+    look("approved", who="ana", code=403), look("approved", who="acme", code=403), look("changes", code=400)
+    look("approved")
+    assert seen() == ["Ana P."] and api("GET", "/me", who="ana")["review"] == {"status": "approved", "note": ""}
+    # un cambio de verdad la marca para volver a mirarla; esconderla y enseñarla, no
+    api("PUT", "/me", {"partnersOk": False}, "ana")
+    api("PUT", "/me", {"partnersOk": True, "bio": "x", "review": {"status": "x"}}, "ana")
+    edited = lambda: api("GET", "/talent/review", who="jefe")["people"][0]["review"]["edited"]
+    assert not edited() and seen() == ["Ana P."]
+    api("PUT", "/me", {"headline": "Otra"}, "ana")
+    assert edited() and seen() == ["Ana P."]
+    look("approved")
+    assert not edited()
+    look("changes", "Cuenta qué has hecho")
+    assert seen() == [] and api("GET", "/me", who="ana")["review"]["note"] == "Cuenta qué has hecho"
+    assert api("PUT", "/me", {"partnersOk": True}, "ana")["review"]["status"] == "pending"
+    api("PUT", f"/talent/companies/{co['id']}", {"status": "declined"}, "jefe")
+    api("GET", "/talent", who="acme", code=403)
+    assert api("GET", "/talent/review", who="jefe")["companies"][0]["status"] == "declined"
+    assert [m for m in mails if m[0] == "acme@sea.test"][-1][1] == "You can search for talent at SEA"
+    assert [m[1] for m in mails if m[0] == "ana@sea.test"] == ["Your talent card is out", "Your talent card needs a change"]
+    # una solicitud con el email de un admin no le quita el puesto
+    api("POST", "/admin/roles", {"email": "ana@sea.test", "role": "club-admin", "club": "UC3M"}, "jefe")
+    api("POST", "/forms", {**form, "email": "ana@sea.test"})
+    other = next(x for x in api("GET", "/talent/review", who="jefe")["companies"] if x["email"] == "ana@sea.test")
+    api("PUT", f"/talent/companies/{other['id']}", {"status": "approved"}, "jefe", code=409)
+
+
 def test_talento(api, monkeypatch):
     objects = lambda: api.mod.s3.list_objects_v2(Bucket="cv-sea").get("Contents", [])
     api.user("ana"), api.user("leo")
@@ -354,6 +401,7 @@ def test_talento(api, monkeypatch):
     api("GET", "/talent", who="leo", code=403), api("GET", "/talent", who="jefe", code=403)
     c = api("GET", "/me", who="acme")
     assert (c["complete"], c["role"], c["company"]) == (True, "company", "Acme")
+    api("PUT", "/talent/id-ana/review", {"status": "approved"}, "jefe")
     t = api("GET", "/talent", who="acme")["members"]
     assert [x["name"] for x in t] == ["Ana P."] and not {"email", "phone", "cv", "photo", "linkedin"} & set(t[0])
     assert "ana@" not in json.dumps(t) and "Pérez" not in json.dumps(t)
@@ -381,6 +429,7 @@ def test_talento(api, monkeypatch):
     assert (seen["status"], seen["name"], seen["email"]) == ("closed", "Ana P.", "") and not objects()
     cv(api, "ana")
     api("PUT", "/me", {"partnersOk": True}, "ana")
+    api("PUT", "/talent/id-ana/review", {"status": "approved"}, "jefe")
     r = api("POST", f"/talent/{t[0]['id']}/requests", d, "acme")["request"]
     api("PUT", f"/talent/requests/{r['id']}", {"status": "declined"}, "ana")
     assert api("POST", f"/talent/{t[0]['id']}/requests", d, "acme", code=409)["code"] == "declined"

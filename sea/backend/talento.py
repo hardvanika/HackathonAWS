@@ -13,6 +13,7 @@ from core import CV_BUCKET, TALENT, HttpError, delete, get, limit, now_iso, quer
 MAX_CV = 5_000_000
 WORDS = {"start": 60, "where": 80, "built": 600}
 LISTS = ("work", "tools", "langs")
+REVIEWED = ("talent", "skills", "headline", "name", "degree")
 
 
 def need_on():
@@ -43,8 +44,23 @@ def clean(d, text, url):
     return {**out, "url": url(d, "url")}
 
 
+def status(p):
+    return (p.get("review") or {}).get("status", "pending")
+
+
 def visible(p):
-    return bool(p and p.get("partnersOk") and p.get("cv"))
+    """Lo que ven las empresas: con CV, con permiso del miembro y con el visto bueno de SEA."""
+    return bool(p and p.get("partnersOk") and p.get("cv") and status(p) == "approved")
+
+
+def review_after(p, v):
+    """Revisión que queda al guardar los cambios v en la ficha p; None si no cambia."""
+    r = p.get("review")
+    if v.get("partnersOk") and (not r or r["status"] != "approved"):
+        return {"status": "pending", "note": ""}
+    if r and r["status"] == "approved" and any(k in v and v[k] != p.get(k, type(v[k])()) for k in REVIEWED):
+        return {**r, "edited": True}
+    return None
 
 
 # ---------------- CV ----------------
@@ -88,7 +104,7 @@ def public_cv(cv):
 
 def cv_delete(me):
     cv = me.profile().get("cv")
-    update(f"USER#{me.uid}", "PROFILE", {"cv": None, "partnersOk": False}, "attribute_exists(PK)")
+    update(f"USER#{me.uid}", "PROFILE", {"cv": None, "partnersOk": False, "review": None}, "attribute_exists(PK)")
     for r in received(me.uid):
         if r["status"] in ("waiting", "accepted"):
             update(r["PK"], "META", {"status": "closed"})
@@ -123,9 +139,12 @@ def cv_url(me, rid=None):
 def cards(me, everyone):
     need_company(me)
     saved = {x["SK"] for x in query(f"SAVED#{me.uid}")}
-    return [{"id": p["id"], "name": short(p["name"]), "talent": p.get("talent") or {}, "events": p.get("attended", 0),
-             "saved": p["id"] in saved, **{k: p.get(k) or "" for k in ("headline", "university", "degree", "year")},
-             "skills": p.get("skills") or []} for p in everyone if visible(p)]
+    return [{**face(p), "name": short(p["name"]), "saved": p["id"] in saved} for p in everyone if visible(p)]
+
+
+def face(p):
+    return {"id": p["id"], "name": p["name"], "talent": p.get("talent") or {}, "events": p.get("attended", 0),
+            "skills": p.get("skills") or [], **{k: p.get(k) or "" for k in ("headline", "university", "degree", "year")}}
 
 
 def member(mid):
@@ -203,7 +222,7 @@ def answer(me, rid, to):
     if to not in {"waiting": ("accepted", "declined", "closed"), "accepted": ("closed",)}.get(r["status"], ()):
         raise HttpError(409, "This request has already been answered.", "answered")
     if to == "accepted" and not visible(me.p):
-        raise HttpError(409, "Upload your CV and show your card first.", "no_cv")
+        raise HttpError(409, "Your card has to be out before you can accept.", "not_visible")
     table.update_item(Key={"PK": r["PK"], "SK": "META"}, UpdateExpression="SET #s = :n, answeredAt = :t", ConditionExpression="#s = :o",
                       ExpressionAttributeNames={"#s": "status"},
                       ExpressionAttributeValues={":n": to, ":o": r["status"], ":t": now_iso()})
@@ -214,6 +233,70 @@ def answer(me, rid, to):
             f"Role: {r['role']}", "You can now see their CV and their email." if to == "accepted" else "Thanks for writing to them."],
             button=("Open Talent", site() + "/talent/"))
     return out({**r, "status": to}, True)
+
+
+# ---------------- revisión de SEA ----------------
+def companies():
+    """Una por email: la solicitud aprobada si la hay; si no, la última."""
+    found = {}
+    for f in query("FORM#company", ScanIndexForward=False):
+        f["status"] = f.get("status", "pending")
+        if f["email"] not in found or (f["status"] == "approved" and found[f["email"]]["status"] != "approved"):
+            found[f["email"]] = f
+    return list(found.values())
+
+
+def company_id(f):
+    return f["SK"].split("#")[1]
+
+
+def to_review(me, everyone):
+    need_on()
+    me.need_sea()
+    return {"people": [{**face(p), "review": {"note": "", "edited": False, **(p.get("review") or {}), "status": status(p)}}
+                       for p in everyone if p.get("partnersOk") and p.get("cv")],
+            "companies": [{"id": company_id(f), "at": f["at"][:10], "status": f["status"],
+                           **{k: f.get(k, "") for k in ("company", "name", "email", "message")}} for f in companies()]}
+
+
+def review(me, mid, to, note):
+    need_on()
+    me.need_sea()
+    p = get(f"USER#{mid}", "PROFILE")
+    if not p or not p.get("partnersOk") or not p.get("cv"):
+        raise HttpError(404, "This person is not in Talent any more.", "no_member")
+    if to not in ("approved", "changes") or (to == "changes" and not note):
+        raise HttpError(400, "Write what should change.", "bad_review")
+    again = to == status(p) == "approved"  # solo se vuelve a mirar tras un cambio: no hace falta otro correo
+    r = {"status": to, "note": note if to == "changes" else "", "by": me.uid, "at": now_iso()}
+    update(f"USER#{mid}", "PROFILE", {"review": r}, "attribute_exists(PK)")
+    if not again:
+        correo.send(p["email"], "Your talent card is out" if to == "approved" else "Your talent card needs a change", [
+            f"Hi {p['name'].split()[0]},", "Companies approved by SEA can find you now. Your CV and email go only to the ones you accept."
+            if to == "approved" else note], button=("Open my card", site() + "/talent/#cv"))
+    return {"status": to, "note": r["note"]}
+
+
+def review_company(me, cid, to, grant, revoke):
+    need_on()
+    me.need_sea()
+    f = next((x for x in companies() if company_id(x) == cid), None)
+    if not f or to not in ("approved", "declined"):
+        raise HttpError(404, "We cannot find that company.", "no_company")
+    if f["status"] == to:
+        return
+    if to == "approved":
+        grant(f["email"], f.get("company") or f["name"])
+    else:
+        revoke(f["email"])
+    # La aprobada no caduca: si no, desaparecería de la lista con el acceso puesto
+    table.update_item(Key={"PK": f["PK"], "SK": f["SK"]}, ExpressionAttributeNames={"#s": "status"},
+                      UpdateExpression="SET #s = :s" + (" REMOVE expires" if to == "approved" else ""), ExpressionAttributeValues={":s": to})
+    if to == "approved":
+        correo.send(f["email"], "You can search for talent at SEA", [
+            f"Hi {f['name'].split()[0]},", "Your company has access to SEA Talent.",
+            "Log in with this email address. If you do not have an account yet, create one with it."],
+            button=("Open Talent", site() + "/talent/#search"))
 
 
 def forget(uid):
