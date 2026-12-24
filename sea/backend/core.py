@@ -23,6 +23,7 @@ MEDIA_BUCKET = os.environ.get("MEDIA_BUCKET", "")
 SES_FROM = os.environ.get("SES_FROM", "")
 NOTIFY_EMAIL = os.environ.get("NOTIFY_EMAIL", "")
 SSM_PREFIX = os.environ.get("SSM_PREFIX", "/sea/pruebas")
+LOGIN_DOMAIN = os.environ.get("LOGIN_DOMAIN", "")  # vacío = sin Google
 JOBS_FUNCTION = os.environ.get("JOBS_FUNCTION", "")
 REAL_PAYMENTS = os.environ.get("REAL_PAYMENTS", "false") == "true"
 ADMIN_EMAILS = {e.strip().lower() for e in os.environ.get("ADMIN_EMAILS", "").split(",") if e.strip()}

@@ -31,6 +31,12 @@ if [[ -n "$SES_FROM" ]]; then
 else echo "Correo: sin remitente. Los códigos de las cuentas sí llegan (50 al día)."; fi
 [[ -n "${NOTIFY_EMAIL:-}" ]] && PARAMS+=("NotifyEmail=$NOTIFY_EMAIL")
 
+# Entrar con Google: con las claves de `bash claves.sh entrar-google` y la dirección del primer despliegue
+key() { aws ssm get-parameter --name "/sea/$STAGE/$1" --with-decryption --query Parameter.Value --output text 2>/dev/null || true; }
+GID=$(key google_login_id); URL0=$(key site_url)
+if [[ -n "$GID" && -n "$URL0" ]]; then PARAMS+=("SiteUrl=$URL0" "GoogleId=$GID" "GoogleSecret=$(key google_login_secret)"); echo "Google: activo."
+else echo "Google: sin activar todavía."; fi
+
 # Código + librería de firmas para Wallet, en la versión de Lambda (arm64, Python 3.12)
 rm -rf .build && cp -r backend .build && rm -rf .build/__pycache__
 if [[ -d vendor ]]; then cp -r vendor/. .build/
@@ -62,3 +68,5 @@ echo; for p in / /profile/ /event-admin/ /sea-api.js /api/config /api/events /ap
   printf '%s %s\n' "$(curl -s -o /dev/null -w '%{http_code}' "$URL$p")" "$p"; done
 [[ $(curl -s -o /dev/null -w '%{http_code}' "$URL/api/me") == 401 ]] && echo "401 /api/me (bien: exige entrar)"
 echo; echo "Listo: $URL"
+[[ -z "$GID" ]] && echo "Para entrar con Google, dirección de redirección: $(out GoogleRedirect)"
+exit 0

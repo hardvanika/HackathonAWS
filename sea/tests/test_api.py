@@ -37,18 +37,20 @@ def api(monkeypatch):
         core._params.update(at=time.time(), v={"site_url": "https://sea.test"})
         mails = []
         monkeypatch.setattr(core.ses, "send_email", lambda **k: mails.append(k))
-        monkeypatch.setattr(app.cognito, "admin_delete_user", lambda **k: None)
+        gone = []
+        monkeypatch.setattr(app.cognito, "admin_delete_user", lambda **k: gone.append(k["Username"]))
+        monkeypatch.setattr(app.cognito, "list_users", lambda **k: {"Users": [{"Username": "a"}, {"Username": "Google_1"}]})
         monkeypatch.setattr(app.lam, "invoke", lambda **k: app.jobs(json.loads(k["Payload"]), None))
 
         class A:
             params = core._params["v"]
-            sent = mails
+            sent, deleted = mails, gone
             mod, pay = app, pagos
 
-            def __call__(self, method, path, body=None, who=None, qs=None, headers=None, raw=None, code=200):
+            def __call__(self, method, path, body=None, who=None, qs=None, headers=None, raw=None, code=200, claims=None):
                 ctx = {"http": {"method": method, "path": "/api" + path}}
                 if who:
-                    ctx["authorizer"] = {"jwt": {"claims": {"sub": "id-" + who, "email": f"{who}@sea.test", "email_verified": "true"}}}
+                    ctx["authorizer"] = {"jwt": {"claims": {"sub": "id-" + who, "email": f"{who}@sea.test", "email_verified": "true", **(claims or {})}}}
                 r = app.handler({"requestContext": ctx, "rawPath": "/api" + path, "queryStringParameters": qs,
                                  "headers": headers or {}, "body": raw if raw is not None else json.dumps(body or {})}, None)
                 assert r["statusCode"] == code, r["body"]
@@ -293,6 +295,18 @@ def test_wallets(api):
     z = zipfile.ZipFile(io.BytesIO(base64.b64decode(r["body"])))
     man = json.loads(z.read("manifest.json"))
     assert all(hashlib.sha1(z.read(f)).hexdigest() == v for f, v in man.items()) and len(z.read("signature")) > 500
+
+
+def test_google_es_la_misma_persona(api):
+    google = {"sub": "id-google", "name": "Ana G", "email": "Ana@sea.test"}
+    first = api("GET", "/me", who="ana", claims=google)
+    assert (first["complete"], first["name"]) == (False, "Ana G")
+    api("GET", "/me", who="ana", claims={**google, "email_verified": "false"}, code=403)
+    api.user("ana")
+    me = api("GET", "/me", who="ana", claims=google)
+    assert me["complete"] and me["id"] == "id-ana" and me["email"] == "ana@sea.test"
+    api("DELETE", "/me", who="ana", claims=google)
+    assert api.deleted == ["a", "Google_1"] and api("GET", "/me", who="ana")["complete"] is False
 
 
 def test_mis_datos(api):

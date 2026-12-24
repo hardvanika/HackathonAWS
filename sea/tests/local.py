@@ -16,7 +16,7 @@ WEB, PORT = Path(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 8000
 for k in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
     os.environ.pop(k, None)
 os.environ.update(TABLE="t", MEDIA_BUCKET="media-sea", AWS_DEFAULT_REGION="eu-north-1", AWS_REGION="eu-north-1", SES_FROM="hola@sea.test",
-                  AWS_ACCESS_KEY_ID="x", AWS_SECRET_ACCESS_KEY="x", ADMIN_EMAILS="jefe@sea.test", JOBS_FUNCTION="jobs")
+                  AWS_ACCESS_KEY_ID="x", AWS_SECRET_ACCESS_KEY="x", ADMIN_EMAILS="jefe@sea.test", JOBS_FUNCTION="jobs", LOGIN_DOMAIN="login.sea.test")
 from moto import mock_aws  # noqa: E402
 
 mock_aws().start()

@@ -11,8 +11,12 @@ Parameters:
   SesIdentityArn: {Type: String, Default: '', Description: 'Solo si SES ya está fuera del modo de prueba. Vacío = Cognito manda los códigos con su remitente (50 al día).'}
   NotifyEmail: {Type: String, Default: '', Description: 'Email que recibe los formularios de la web.'}
   RealPayments: {Type: String, Default: 'false', AllowedValues: ['true', 'false'], Description: 'Con false solo se aceptan claves de prueba de Stripe.'}
+  SiteUrl: {Type: String, Default: '', Description: 'Dirección de la web, para volver de Google. La pone desplegar.sh.'}
+  GoogleId: {Type: String, Default: '', Description: 'ID de cliente de Google para entrar con Google. Vacío = sin ese botón.'}
+  GoogleSecret: {Type: String, Default: '', NoEcho: true}
 
 Conditions:
+  Google: !And [!Not [!Equals [!Ref GoogleId, '']], !Not [!Equals [!Ref SiteUrl, '']]]
   CognitoSes: !Not [!Equals [!Ref SesIdentityArn, '']]
 
 Globals:
@@ -97,8 +101,32 @@ Resources:
       AccountRecoverySetting:
         RecoveryMechanisms: [{Name: verified_email, Priority: 1}]
 
+  # Entrar con Google: Cognito hace de intermediario y necesita dirección propia
+  LoginDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      UserPoolId: !Ref UserPool
+      Domain: !Join ['-', [sea, !Ref Stage, !Select [4, !Split ['-', !Select [2, !Split ['/', !Ref 'AWS::StackId']]]]]]
+      ManagedLoginVersion: 2
+
+  LoginStyle:
+    Type: AWS::Cognito::ManagedLoginBranding
+    Properties: {UserPoolId: !Ref UserPool, ClientId: !Ref UserPoolClient, UseCognitoProvidedValues: true}
+
+  GoogleLogin:
+    Type: AWS::Cognito::UserPoolIdentityProvider
+    Condition: Google
+    Properties:
+      UserPoolId: !Ref UserPool
+      ProviderName: Google
+      ProviderType: Google
+      ProviderDetails: {client_id: !Ref GoogleId, client_secret: !Ref GoogleSecret, authorize_scopes: openid email profile}
+      AttributeMapping: {email: email, email_verified: email_verified, name: name}
+
   UserPoolClient:
     Type: AWS::Cognito::UserPoolClient
+    DependsOn: GoogleLogin   # sin Google, CloudFormation ignora esta dependencia
+    Metadata: {cfn-lint: {config: {ignore_checks: [E3005]}}}
     Properties:
       UserPoolId: !Ref UserPool
       ClientName: web
@@ -106,8 +134,13 @@ Resources:
       ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
       PreventUserExistenceErrors: ENABLED
       EnableTokenRevocation: true
-      WriteAttributes: [email]
-      ReadAttributes: [email, email_verified]
+      WriteAttributes: [email, name]
+      ReadAttributes: [email, email_verified, name]
+      SupportedIdentityProviders: !If [Google, [COGNITO, Google], [COGNITO]]
+      AllowedOAuthFlowsUserPoolClient: !If [Google, true, false]
+      AllowedOAuthFlows: !If [Google, [code], !Ref 'AWS::NoValue']
+      AllowedOAuthScopes: !If [Google, [openid, email, profile, aws.cognito.signin.user.admin], !Ref 'AWS::NoValue']
+      CallbackURLs: !If [Google, [!Sub '${SiteUrl}/profile/'], !Ref 'AWS::NoValue']
       IdTokenValidity: 1
       AccessTokenValidity: 1
       RefreshTokenValidity: 30
@@ -132,12 +165,14 @@ Resources:
       Handler: app.handler
       Timeout: 28
       Environment:
-        Variables: {JOBS_FUNCTION: !Ref JobsFunction}
+        Variables:
+          JOBS_FUNCTION: !Ref JobsFunction
+          LOGIN_DOMAIN: !If [Google, !Sub '${LoginDomain}.auth.${AWS::Region}.amazoncognito.com', '']
       Policies:
         - DynamoDBCrudPolicy: {TableName: !Ref Table}
         - LambdaInvokePolicy: {FunctionName: !Ref JobsFunction}
         - Statement:
-            - {Effect: Allow, Action: 'cognito-idp:AdminDeleteUser', Resource: !GetAtt UserPool.Arn}
+            - {Effect: Allow, Action: ['cognito-idp:AdminDeleteUser', 'cognito-idp:ListUsers'], Resource: !GetAtt UserPool.Arn}
             - {Effect: Allow, Action: ['s3:PutObject', 's3:DeleteObject'], Resource: !Sub '${MediaBucket.Arn}/media/*'}
             - {Effect: Allow, Action: 's3:ListBucket', Resource: !GetAtt MediaBucket.Arn}
             - {Effect: Allow, Action: 'ses:SendEmail', Resource: !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:*'}
@@ -296,3 +331,4 @@ Outputs:
   SiteBucket: {Value: !Ref SiteBucket}
   TableName: {Value: !Ref Table}
   JobsFunction: {Value: !Ref JobsFunction}
+  GoogleRedirect: {Value: !Sub 'https://${LoginDomain}.auth.${AWS::Region}.amazoncognito.com/oauth2/idpresponse'}

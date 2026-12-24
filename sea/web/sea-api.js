@@ -1,6 +1,6 @@
 // Cliente de la API de SEA: sesión (Cognito) y datos. Uso y campos: API.md
 (() => {
-  const KEY = 'sea-session', WAIT = 'sea-signup';
+  const KEY = 'sea-session', WAIT = 'sea-signup', GOOGLE = 'sea-google';
   let conf = null;
   const fail = (message, status, code, more) => Object.assign(new Error(message), {status, code, ...more});
   const read = k => { try { return JSON.parse(localStorage.getItem(k)) } catch { return null } };
@@ -17,9 +17,29 @@
       conf = await r.json();
       Object.assign(SEA.features, conf.features);
       SEA.clubs = conf.clubs;
+      await back();
       return true;
     } catch { return false }
   })();
+
+  // Vuelta de Google: canjea el código por la sesión antes de dar ready por terminado
+  const back = async () => {
+    const u = new URL(location.href), p = u.searchParams, x = read(GOOGLE);
+    if (!p.has('state') || !(p.has('code') || p.has('error'))) return;
+    ['code', 'state', 'error', 'error_description'].forEach(k => p.delete(k));
+    const code = new URL(location.href).searchParams.get('code'), state = new URL(location.href).searchParams.get('state');
+    history.replaceState(null, '', u);
+    write(GOOGLE);
+    if (!code) { SEA.signInError = 'You did not finish signing in with Google.'; return }
+    try {
+      if (!x || x.state !== state || Date.now() - x.at > 6e5) throw 0;
+      const r = await fetch(`https://${conf.auth.domain}/oauth2/token`, {method: 'POST', body: new URLSearchParams({
+        grant_type: 'authorization_code', client_id: conf.auth.clientId, code, redirect_uri: x.to, code_verifier: x.verifier})});
+      const t = await r.json();
+      if (!r.ok) throw 0;
+      keep({IdToken: t.id_token, AccessToken: t.access_token, RefreshToken: t.refresh_token, ExpiresIn: t.expires_in});
+    } catch { SEA.signInError = 'Google sign-in did not work. Please try again.' }
+  };
 
   const TEXT = {
     NotAuthorizedException: 'The email or the password is not right.',
@@ -86,7 +106,7 @@
   };
 
   const SEA = window.SEA = {
-    ready, features: {}, clubs: [],
+    ready, features: {}, clubs: [], signInError: '',
     // Web pública
     sendForm: (kind, data) => call('POST', '/forms', {kind, ...data}, true),
     subscribe: (email, o = {}) => call('POST', '/newsletter', {email, ...o}, true),
@@ -111,6 +131,17 @@
       if (!me.complete && w?.email === mail(email)) { try { me = await SEA.setup(w) } catch {} }
       if (me.complete) write(WAIT);
       return me;
+    },
+    signInGoogle: async () => {
+      if (!await ready) throw fail('This is a preview, so accounts are not available here.', 0, 'preview');
+      if (!conf.auth.domain) throw fail('Google sign-in is not switched on yet.', 501, 'google_off');
+      const b64 = a => btoa(String.fromCharCode(...new Uint8Array(a))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+      const rnd = () => b64(crypto.getRandomValues(new Uint8Array(32))), verifier = rnd(), state = rnd(), to = location.origin + '/profile/';
+      write(GOOGLE, {verifier, state, to, at: Date.now()});
+      const code_challenge = b64(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+      location.assign(`https://${conf.auth.domain}/oauth2/authorize?` + new URLSearchParams({
+        identity_provider: 'Google', prompt: 'select_account', response_type: 'code', client_id: conf.auth.clientId, redirect_uri: to,
+        scope: 'openid email profile aws.cognito.signin.user.admin', state, code_challenge, code_challenge_method: 'S256'}));
     },
     signOut: async () => {
       const x = read(KEY);

@@ -30,7 +30,7 @@ import calendario
 import correo
 import pagos
 import wallet
-from core import (ADMIN_EMAILS, CLIENT_ID, CLUBS, EMAIL_RE, JOBS_FUNCTION, MEDIA_BUCKET, POOL, REGION, URL_RE,
+from core import (ADMIN_EMAILS, CLIENT_ID, CLUBS, EMAIL_RE, JOBS_FUNCTION, LOGIN_DOMAIN, MEDIA_BUCKET, POOL, REGION, URL_RE,
                   HttpError, cognito, delete, event_times, get, in_days, lam, limit, now, now_iso, query, s3, sign, site, table,
                   to_madrid, to_utc, tx, tx_reasons, unsign, update)
 
@@ -40,7 +40,7 @@ TEXT = {"name": 80, "headline": 120, "university": 80, "degree": 100, "year": 20
 LISTS = {"interests": 20, "skills": 20, "lookingFor": 10, "free": 21}
 LINKS = ("linkedin", "github", "website")
 BOOLS = ("whatsappOk", "partnersOk")
-PRIVATE = ("PK", "SK", "GSI1PK", "GSI1SK", "calVersion", "username", "consentAt", "createdAt")
+PRIVATE = ("PK", "SK", "GSI1PK", "GSI1SK", "calVersion", "consentAt", "createdAt")
 
 
 # ---------------- entrada y salida ----------------
@@ -128,8 +128,9 @@ def claims_of(event):
 class Me:
     def __init__(self, event):
         c = claims_of(event)
-        self.uid, self.email = c["sub"], c["email"].lower()
-        self.username = c.get("cognito:username") or c["sub"]
+        self.email, self.name = c["email"].lower(), c.get("name", "")
+        # Google y contraseña son dos accesos distintos en Cognito. El email, ya confirmado, dice que es la misma persona
+        self.uid = (get(f"EMAIL#{self.email}", "USER") or {}).get("uid") or c["sub"]
         self.p = get(f"USER#{self.uid}", "PROFILE")
         self.role = "sea-admin" if self.email in ADMIN_EMAILS else (self.p or {}).get("role", "member")
 
@@ -165,8 +166,8 @@ def card(p, role=None):
 # ---------------- web pública ----------------
 def config(event):
     from core import SES_FROM
-    return resp(200, {"auth": {"region": REGION, "clientId": CLIENT_ID}, "clubs": CLUBS, "features": {
-        "email": bool(SES_FROM), "payments": bool(pagos.key()), "googleWallet": wallet.google_on(),
+    return resp(200, {"auth": {"region": REGION, "clientId": CLIENT_ID, "domain": LOGIN_DOMAIN}, "clubs": CLUBS, "features": {
+        "email": bool(SES_FROM), "google": bool(LOGIN_DOMAIN), "payments": bool(pagos.key()), "googleWallet": wallet.google_on(),
         "appleWallet": wallet.apple_on()}})
 
 
@@ -594,7 +595,7 @@ def apple_file(event):
 def get_me(event):
     me = Me(event)
     if not me.p:
-        return resp(200, {"id": me.uid, "email": me.email, "role": me.role, "complete": False})
+        return resp(200, {"id": me.uid, "email": me.email, "name": me.name, "role": me.role, "complete": False})
     return resp(200, {**card(me.p, me.role), "complete": True})
 
 
@@ -610,12 +611,12 @@ def setup(event):
     try:
         tx([("Put", {"Item": {
                 "PK": f"USER#{me.uid}", "SK": "PROFILE", "GSI1PK": f"CLUB#{club}", "GSI1SK": f"{name.lower()}#{me.uid}",
-                "id": me.uid, "email": me.email, "username": me.username, "name": name, "club": club, "role": "member",
+                "id": me.uid, "email": me.email, "name": name, "club": club, "role": "member",
                 "university": s(d, "university", 80, need=True), "points": 0, "calVersion": 1, "whatsappOk": False,
                 "partnersOk": False, "interests": [], "skills": [], "lookingFor": [], "free": [],
                 "notify": {"confirmations": True, "reminders": True, "newsletter": False},
                 "consentAt": now_iso(), "createdAt": now_iso()}, "ConditionExpression": "attribute_not_exists(PK)"}),
-            ("Put", {"Item": {"PK": f"EMAIL#{me.email}", "SK": "USER", "uid": me.uid}})])
+            ("Put", {"Item": {"PK": f"EMAIL#{me.email}", "SK": "USER", "uid": me.uid}, "ConditionExpression": "attribute_not_exists(PK)"})])
     except ClientError as e:
         if e.response["Error"]["Code"] != "TransactionCanceledException":
             raise
@@ -733,7 +734,8 @@ def delete_me(event):
     delete(f"SUB#{me.email}", "NEWS")
     delete(f"EMAIL#{me.email}", "USER")
     delete(f"USER#{me.uid}", "PROFILE")
-    cognito.admin_delete_user(UserPoolId=POOL, Username=me.username)
+    for u in cognito.list_users(UserPoolId=POOL, Filter=f'email = "{me.email}"')["Users"]:
+        cognito.admin_delete_user(UserPoolId=POOL, Username=u["Username"])
     return resp(200, {"ok": True})
 
 

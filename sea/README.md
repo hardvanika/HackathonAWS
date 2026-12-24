@@ -23,6 +23,7 @@ El script para si la cuenta no es la de SEA. No toca el stack del hackathon. Los
 | Calendario de Google y Apple | Ya funciona, por suscripción a un `.ics` |
 | Google Sheets | Ya funciona: fórmula `IMPORTDATA` con un enlace secreto que se puede anular. No lleva teléfonos |
 | Correo | Remitente verificado en SES (`SES_FROM=... bash desplegar.sh`) y salida del modo de prueba |
+| Entrar con Google | Cliente OAuth web en Google Cloud con la dirección que da `desplegar.sh`; `bash claves.sh entrar-google` y desplegar otra vez |
 | Luma | El enlace iCal del calendario de cada club (`SEA.setLuma`). No necesita Luma Plus |
 | Stripe | `bash claves.sh stripe`. Solo acepta claves de prueba salvo `RealPayments=true` |
 | Google Wallet | `bash claves.sh google ...` (cuenta de emisor, gratis) |
