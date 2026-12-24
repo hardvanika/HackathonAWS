@@ -309,6 +309,30 @@ def test_google_es_la_misma_persona(api):
     assert api.deleted == ["a", "Google_1"] and api("GET", "/me", who="ana")["complete"] is False
 
 
+def test_contenido(api):
+    api.user("ana")
+    ok = {"items": [{"title": "Hola: qué tal", "url": "https://a.test/x", "photo": "/media/content/ab.jpg"}]}
+    assert api("GET", "/content") == {"content": {}}
+    api("PUT", "/content/newsletter", {"data": ok, "version": 0}, "ana", code=403)
+    api("PUT", "/content/otra", {"data": ok, "version": 0}, "jefe", code=404)
+    for bad in ({"url": "javascript:alert(1)"}, {"text": " java\tscript:alert(1)"}, {"links": [{"href": "//evil.test"}]}, {"photo": "x\" onerror="}):
+        api("PUT", "/content/newsletter", {"data": bad, "version": 0}, "jefe", code=400)
+    assert api("PUT", "/content/newsletter", {"data": ok, "version": 0}, "jefe")["version"] == 1
+    assert api("PUT", "/content/newsletter", {"data": ok, "version": 0}, "jefe", code=409)["code"] == "stale"
+    assert api("GET", "/content")["content"]["newsletter"]["data"] == ok
+    for n in range(1, 23):
+        api("PUT", "/content/newsletter", {"data": {"n": n}, "version": n}, "jefe")
+    h = api("GET", "/content/newsletter/history", who="jefe")["history"]
+    assert [x["version"] for x in h] == list(range(23, 3, -1)) and h[0]["by"] == "Jefe Pérez"
+    assert api("GET", "/content/newsletter/history/4", who="jefe")["data"] == {"n": 3}
+    api("GET", "/content/newsletter/history/1", who="jefe", code=404)
+    api("GET", "/content/newsletter/history", who="ana", code=403)
+    api("PUT", "/content/texts", {"data": {"a": "ñ" * 145_000}, "version": 0}, "jefe")
+    api("PUT", "/content/texts", {"data": {"a": "ñ" * 155_000}, "version": 1}, "jefe", code=413)
+    api("POST", "/content/photo", {"type": "image/jpeg"}, "ana", code=403)
+    assert api("POST", "/content/photo", {"type": "image/jpeg"}, "jefe")["photo"].startswith("/media/content/")
+
+
 def test_mis_datos(api):
     api.user("ana")
     e = api.event(capacity=5)

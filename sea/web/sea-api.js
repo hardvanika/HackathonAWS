@@ -79,11 +79,11 @@
     return read(KEY).id;
   };
 
-  const call = async (method, path, body, open) => {
+  const call = async (method, path, body, open, cache = 'default') => {
     if (!await ready) throw fail('This is a preview, so nothing was sent or saved.', 0, 'preview');
     const headers = body ? {'content-type': 'application/json'} : {};
     if (!open) headers.authorization = await token();
-    const r = await net('/api' + path, {method, headers, body: body && JSON.stringify(body)});
+    const r = await net('/api' + path, {method, headers, cache, body: body && JSON.stringify(body)});
     const d = await r.json().catch(() => ({}));
     if (r.ok) return d;
     if (r.status === 401) { write(KEY); throw fail('Please sign in again.', 401, 'signed_out') }
@@ -95,14 +95,22 @@
     return {ics, apple: cal, google: 'https://calendar.google.com/calendar/r?cid=' + q(cal)};
   };
 
-  // Las fotos se recortan a 800 px y se guardan de nuevo: pesan menos y pierden la ubicación
-  const shrink = async file => {
+  // Las fotos se reducen y se guardan de nuevo: pesan menos y pierden la ubicación
+  const shrink = async (file, scale) => {
     let img;
     try { img = await createImageBitmap(file) } catch { throw fail('Use a JPG, PNG or WebP photo.', 400, 'bad_photo') }
-    const k = Math.min(1, 800 / Math.min(img.width, img.height)), c = document.createElement('canvas');
+    const k = Math.min(1, scale(img)), c = document.createElement('canvas');
     c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
     return new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(fail('Use a JPG, PNG or WebP photo.', 400, 'bad_photo')), 'image/jpeg', .86));
+  };
+
+  const send = async (path, img) => {
+    const p = await call('POST', path, {type: 'image/jpeg'}), f = new FormData();
+    Object.entries(p.fields).forEach(([k, v]) => f.append(k, v));
+    f.append('file', img);
+    if (!(await net(p.url, {method: 'POST', body: f})).ok) throw fail('The photo could not be uploaded. Please try again.', 502, 'bad_photo');
+    return p.photo;
   };
 
   const SEA = window.SEA = {
@@ -154,13 +162,7 @@
     me: () => call('GET', '/me'),
     setup: d => call('POST', '/me/setup', d),
     saveMe: d => call('PUT', '/me', d),
-    uploadPhoto: async file => {
-      const img = await shrink(file), p = await call('POST', '/me/photo', {type: 'image/jpeg'}), f = new FormData();
-      Object.entries(p.fields).forEach(([k, v]) => f.append(k, v));
-      f.append('file', img);
-      if (!(await net(p.url, {method: 'POST', body: f})).ok) throw fail('The photo could not be uploaded. Please try again.', 502, 'bad_photo');
-      return SEA.saveMe({photo: p.photo});
-    },
+    uploadPhoto: async file => SEA.saveMe({photo: await send('/me/photo', await shrink(file, i => 800 / Math.min(i.width, i.height)))}),
     register: id => call('POST', `/events/${q(id)}/register`),
     confirmPayment: session => call('POST', '/me/payments', {session}),
     tickets: async () => (await call('GET', '/me/tickets')).tickets,
@@ -186,6 +188,11 @@
     setEventAdmin: (id, email, on) => call('POST', `/events/${q(id)}/admins`, {email, on}),
     importPeople: (id, text) => call('POST', `/events/${q(id)}/import`, {text}),
     notifyEvent: (id, d) => call('POST', `/events/${q(id)}/notify`, d),
+    content: async ({fresh} = {}) => (await call('GET', '/content', null, true, fresh ? 'reload' : 'default')).content,
+    saveContent: (key, data, version) => call('PUT', `/content/${q(key)}`, {data, version}),
+    contentHistory: async key => (await call('GET', `/content/${q(key)}/history`)).history,
+    contentVersion: async (key, version) => (await call('GET', `/content/${q(key)}/history/${version}`)).data,
+    uploadContentPhoto: async file => ({photo: await send('/content/photo', await shrink(file, i => 1600 / Math.max(i.width, i.height)))}),
     forms: async kind => (await call('GET', '/admin/forms?kind=' + q(kind))).forms,
     setRole: (email, role, club) => call('POST', '/admin/roles', {email, role, club}),
     sendNewsletter: d => call('POST', '/admin/newsletter', d),

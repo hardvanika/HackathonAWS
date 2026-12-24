@@ -9,6 +9,7 @@ Tabla única:
   TICKET#<cod>  / REF         código del QR -> evento, uid
   FORM#<tipo>   / fecha#id    solicitudes de la web (caducan a los 12 meses)
   SUB#<email>   / NEWS        newsletter y Summit          GSI1: SUBS / email
+  CONTENT       / <clave>     contenido publicado de la web; CONTENT#<clave> / V#<n> sus últimas versiones
   CLUB#<club>   / META        hoja de Google y calendario de Luma
   CONFIG        / SECRET      clave de firma               RATE#... límites de uso
 """
@@ -58,17 +59,17 @@ def _json(o):
     return int(o) if o == int(o) else float(o)
 
 
-def raw_body(event):
+def raw_body(event, size=100_000):
     b = (event.get("body") or "")
     b = base64.b64decode(b) if event.get("isBase64Encoded") else b.encode()
-    if len(b) > 100_000:
+    if len(b) > size:
         raise HttpError(413, "That is too long.")
     return b
 
 
-def body_of(event):
+def body_of(event, size=100_000):
     try:
-        d = json.loads(raw_body(event) or b"{}")
+        d = json.loads(raw_body(event, size) or b"{}")
     except ValueError:
         d = None
     if not isinstance(d, dict):
@@ -677,12 +678,22 @@ def put_me(event):
 def photo(event):
     me = Me(event)
     me.profile()
-    limit("photo:" + me.uid, 20, 3600)
+    return upload_to(event, me, me.uid)
+
+
+def content_photo(event):
+    me = Me(event)
+    me.need_sea()
+    return upload_to(event, me, "content")
+
+
+def upload_to(event, me, folder):
+    limit("photo:" + me.uid, 60 if folder == "content" else 20, 3600)
     ctype = s(body_of(event), "type", 20)
     ext = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}.get(ctype)
     if not ext:
         raise HttpError(400, "Use a JPG, PNG or WebP photo.", "bad_photo")
-    key = f"media/{me.uid}/{secrets.token_hex(8)}.{ext}"
+    key = f"media/{folder}/{secrets.token_hex(8)}.{ext}"
     post = s3.generate_presigned_post(MEDIA_BUCKET, key, Fields={"Content-Type": ctype}, ExpiresIn=300,
                                       Conditions=[{"Content-Type": ctype}, ["content-length-range", 1, 3_000_000]])
     return resp(200, {**post, "photo": "/" + key})
@@ -1043,6 +1054,82 @@ def newsletter(event):
     return resp(202, {"sending": n})
 
 
+# ---------------- contenido de la web, editable por SEA ----------------
+CONTENT_KEYS = ("newsletter", "team", "texts")
+VERSIONS = 20
+LINK_NAME = re.compile(r"(url|href|link|src|photo|image|img|pic)$", re.I)
+LINK_OK = re.compile(r"(https?://[^\s<>\"']+|mailto:[^\s<>\"']+|#[^\s<>\"']*|/(?![/\\\\])[^\s<>\"'\\\\]*|img/[\w@./-]+)?", re.I)
+
+
+def check_content(x, name=""):
+    """Los campos de enlace o foto solo llevan direcciones seguras, y ningún texto empieza por un esquema ejecutable."""
+    if isinstance(x, dict):
+        for k, v in x.items():
+            check_content(v, k)
+    elif isinstance(x, list):
+        for v in x:
+            check_content(v, name)
+    elif isinstance(x, str):
+        if re.match(r"(javascript|vbscript|data):", re.sub(r"[\x00-\x20]", "", x), re.I) or \
+                (LINK_NAME.search(name) and not LINK_OK.fullmatch(x)):
+            raise HttpError(400, f"This link is not valid: {x[:80]}", "bad_link")
+
+
+def content_key(key):
+    if key not in CONTENT_KEYS:
+        raise HttpError(404, "Not found")
+    return key
+
+
+def content(event):
+    return resp(200, {"content": {i["SK"]: {"data": json.loads(i["data"]), "version": i["version"], "updatedAt": i["updatedAt"]}
+                                  for i in query("CONTENT")}}, headers={"cache-control": "public, max-age=30"})
+
+
+def save_content(event, key):
+    me = Me(event)
+    me.need_sea()
+    d = body_of(event, 2_000_000)  # el límite de verdad, abajo
+    base = d.get("version")
+    if content_key(key) and (type(base) is not int or base < 0 or not isinstance(d.get("data"), (dict, list))):
+        raise HttpError(400, "Bad request")
+    try:
+        check_content(d["data"])
+        text = json.dumps(d["data"], ensure_ascii=False, separators=(",", ":"))
+        size = len(text.encode())
+    except (RecursionError, UnicodeEncodeError):
+        raise HttpError(400, "Bad request")
+    if size > 300_000:
+        raise HttpError(413, "That is too long.", "too_long")
+    v = {"data": text, "version": base + 1, "updatedAt": now_iso(), "by": (me.p or {}).get("name") or me.name or "SEA"}
+    now_there = {"ConditionExpression": "version = :v", "ExpressionAttributeValues": {":v": base}} if base else \
+        {"ConditionExpression": "attribute_not_exists(PK)"}
+    try:
+        tx([("Put", {"Item": {"PK": "CONTENT", "SK": key, **v}, **now_there}),
+            ("Put", {"Item": {"PK": f"CONTENT#{key}", "SK": f"V#{base + 1:06d}", **v}})])
+    except ClientError as x:
+        if "ConditionalCheckFailed" not in tx_reasons(x):
+            raise
+        raise HttpError(409, "Someone else has published changes since you opened this page. Reload to see them.", "stale")
+    if base >= VERSIONS:
+        delete(f"CONTENT#{key}", f"V#{base + 1 - VERSIONS:06d}")
+    return resp(200, {"version": base + 1, "updatedAt": v["updatedAt"]})
+
+
+def content_history(event, key):
+    Me(event).need_sea()
+    items = query(f"CONTENT#{content_key(key)}", "V#", ScanIndexForward=False)
+    return resp(200, {"history": [{k: i[k] for k in ("version", "updatedAt", "by")} for i in items[:VERSIONS]]})
+
+
+def content_version(event, key, version):
+    Me(event).need_sea()
+    i = get(f"CONTENT#{content_key(key)}", f"V#{int(version):06d}")
+    if not i:
+        raise HttpError(404, "That version is no longer kept.", "no_version")
+    return resp(200, {"data": json.loads(i["data"])})
+
+
 # ---------------- tareas de fondo ----------------
 def drop_luma(club, keep):
     today = now().date().isoformat()
@@ -1148,6 +1235,8 @@ ROUTES = [(m, re.compile("^/api" + p + "$"), f) for m, p, f in [
     ("GET", E + "/submission", my_submission),
     ("GET", C + "/members", members), ("POST", C + "/export", sheet),
     ("DELETE", C + "/export", lambda e, c: sheet(e, c, True)), ("PUT", C + "/luma", set_luma),
+    ("GET", "/content", content), ("POST", "/content/photo", content_photo), ("PUT", "/content/([a-z]+)", save_content),
+    ("GET", "/content/([a-z]+)/history", content_history), ("GET", r"/content/([a-z]+)/history/(\d{1,6})", content_version),
     ("GET", "/talent", talent), ("GET", "/admin/forms", forms), ("POST", "/admin/roles", set_role),
     ("POST", "/admin/newsletter", newsletter)]]
 

@@ -187,6 +187,7 @@ Resources:
         UnsubPage: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: GET, Path: /api/newsletter/unsubscribe, Auth: {Authorizer: NONE}}}
         Unsub: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: POST, Path: /api/newsletter/unsubscribe, Auth: {Authorizer: NONE}}}
         Events: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: GET, Path: /api/events, Auth: {Authorizer: NONE}}}
+        Content: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: GET, Path: /api/content, Auth: {Authorizer: NONE}}}
         Ics: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: GET, Path: /api/calendar.ics, Auth: {Authorizer: NONE}}}
         MyIcs: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: GET, Path: /api/my.ics, Auth: {Authorizer: NONE}}}
         Sheet: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: GET, Path: /api/sheet.csv, Auth: {Authorizer: NONE}}}
