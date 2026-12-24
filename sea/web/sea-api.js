@@ -30,7 +30,7 @@
     const code = new URL(location.href).searchParams.get('code'), state = new URL(location.href).searchParams.get('state');
     history.replaceState(null, '', u);
     write(GOOGLE);
-    if (!code) { SEA.signInError = 'You did not finish signing in with Google.'; return }
+    if (!code) { SEA.loginError = 'You did not finish signing in with Google.'; return }
     try {
       if (!x || x.state !== state || Date.now() - x.at > 6e5) throw 0;
       const r = await fetch(`https://${conf.auth.domain}/oauth2/token`, {method: 'POST', body: new URLSearchParams({
@@ -38,7 +38,7 @@
       const t = await r.json();
       if (!r.ok) throw 0;
       keep({IdToken: t.id_token, AccessToken: t.access_token, RefreshToken: t.refresh_token, ExpiresIn: t.expires_in});
-    } catch { SEA.signInError = 'Google sign-in did not work. Please try again.' }
+    } catch { SEA.loginError = 'Google sign-in did not work. Please try again.' }
   };
 
   const TEXT = {
@@ -106,7 +106,7 @@
   };
 
   const SEA = window.SEA = {
-    ready, features: {}, clubs: [], signInError: '',
+    ready, features: {}, clubs: [], loginError: '',
     // Web pública
     sendForm: (kind, data) => call('POST', '/forms', {kind, ...data}, true),
     subscribe: (email, o = {}) => call('POST', '/newsletter', {email, ...o}, true),
