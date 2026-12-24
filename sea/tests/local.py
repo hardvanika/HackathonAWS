@@ -42,7 +42,8 @@ for b in ("media-sea", "cv-sea"):
 core._params.update(at=time.time() + 1e9, v={"site_url": f"http://localhost:{PORT}"})
 core.ses.send_email = lambda **k: print("CORREO", k["Destination"]["ToAddresses"], k["Content"]["Simple"]["Subject"]["Data"], flush=True)
 app.lam.invoke = lambda **k: app.jobs(json.loads(k["Payload"]), None)
-ROUTES = {"/": WEB / "home", "/profile/": WEB / "profile", "/event-admin/": WEB / "event-admin", "/site-edit/": WEB / "site-edit", "/talent/": WEB / "talent"}
+ROUTES = {"/": WEB / "home", "/profile/": WEB / "profile", "/event-admin/": WEB / "event-admin", "/site-edit/": WEB / "site-edit", "/talent/": WEB / "talent",
+          "/admin/": WEB / "admin"}
 
 
 class H(BaseHTTPRequestHandler):

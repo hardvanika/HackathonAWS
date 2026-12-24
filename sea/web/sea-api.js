@@ -198,6 +198,8 @@
     contentVersion: async (key, version) => (await call('GET', `/content/${q(key)}/history/${version}`)).data,
     uploadContentPhoto: async file => ({photo: await send('/content/photo', await shrink(file, i => 1600 / Math.max(i.width, i.height)))}),
     forms: async kind => (await call('GET', '/admin/forms?kind=' + q(kind))).forms,
+    setForm: (kind, id, d) => call('PUT', `/admin/forms/${q(kind)}/${q(id)}`, d),
+    people: async () => (await call('GET', '/admin/people')).people,
     setRole: (email, role, club, company) => call('POST', '/admin/roles', {email, role, club, company: company || (role === 'company' ? club : '')}),
     sendNewsletter: d => call('POST', '/admin/newsletter', d),
     // Talento

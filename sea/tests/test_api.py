@@ -92,7 +92,8 @@ def test_club_y_telefonos(api):
         api("PUT", "/me", {"phone": "+34600000001", "whatsappOk": u == "ana", "degree": "=1+1"}, u)
     api("GET", "/clubs/UC3M/members", who="ana", code=403)
     api("POST", "/admin/roles", {"email": "leo@sea.test", "role": "club-admin"}, "ana", code=403)
-    api("POST", "/admin/roles", {"email": "leo@sea.test", "role": "club-admin"}, "jefe")
+    api("POST", "/admin/roles", {"email": "leo@sea.test", "role": "club-admin"}, "jefe", code=400)
+    api("POST", "/admin/roles", {"email": "leo@sea.test", "role": "club-admin", "club": "UC3M"}, "jefe")
     m = {x["email"]: x for x in api("GET", "/clubs/UC3M/members", who="leo")["members"]}
     assert "phone" in m["ana@sea.test"] and "phone" not in m["leo@sea.test"] and "eva@sea.test" not in m
     api("GET", "/clubs/UPM/members", who="leo", code=403)
@@ -335,6 +336,39 @@ def cv(api, who, data=b"%PDF-1.4 /Type /Pages /Type /Page x", code=200):
     p = api("POST", "/me/cv", who=who)
     api.mod.s3.put_object(Bucket="cv-sea", Key=p["fields"]["key"], Body=data)
     return api("PUT", "/me/cv", {"key": p["fields"]["key"], "name": "mi cv.pdf"}, who, code=code)
+
+
+def test_vista_de_admin(api):
+    for kind in ("team", "contact"):
+        api("POST", "/forms", {"kind": kind, "name": "Eva", "email": "ana@sea.test", "message": "Hola", "consent": True})
+    f = api("GET", "/admin/forms", who="jefe", qs={"kind": "team"})["forms"][0]
+    assert (f["status"], f["note"], f["answeredAt"]) == ("new", "", "")
+    api.user("ana"), api.user("leo", "UPM")
+    api.sent.clear()
+    url = f"/admin/forms/team/{f['id']}"
+    api("PUT", url, {"status": "accepted"}, "ana", code=403), api("PUT", url, {"status": "done"}, "jefe", code=400)
+    api("PUT", "/admin/forms/contact/" + f["id"], {"status": "done"}, "jefe", code=404)
+    g = api("PUT", url, {"status": "accepted", "note": "Encaja en IT"}, "jefe")["form"]
+    assert (g["status"], g["note"], g["by"], g["id"]) == ("accepted", "Encaja en IT", "Jefe Pérez", f["id"]) and g["answeredAt"]
+    assert api("PUT", url, {"note": "x"}, "jefe")["form"]["answeredAt"] == g["answeredAt"]
+    assert api("PUT", url, {"status": "new"}, "jefe")["form"]["answeredAt"] == "" and not api.sent
+    mine = api("GET", "/me/export", who="ana")["forms"]
+    assert len(mine) == 2 and not any({"note", "by"} & set(x) for x in mine)
+    api("PUT", "/me", {"phone": "+34600000001"}, "ana")
+    role = lambda who, by="jefe", code=200, **d: api("POST", "/admin/roles", {"email": f"{who}@sea.test", **d}, by, code=code)
+    role("acme", role="company", company="Acme")
+    api("GET", "/me", who="acme")
+    api("GET", "/admin/people", who="ana", code=403)
+    everyone = {x["email"]: x for x in api("GET", "/admin/people", who="jefe")["people"]}
+    assert set(everyone) == {f"{u}@sea.test" for u in ("jefe", "ana", "leo", "acme")}
+    assert everyone["jefe@sea.test"]["fixed"] is True and "fixed" not in everyone["ana@sea.test"]
+    assert everyone["acme@sea.test"]["company"] == "Acme" and "phone" not in everyone["ana@sea.test"]
+    role("ana", role="sea-admin")
+    assert role("jefe", "ana", 409, role="member")["code"] == "fixed_admin"
+    assert role("ana", "ana", 409, role="member")["code"] == "is_you"
+    role("leo", "ana", role="club-admin", club="UPM")
+    log = api.mod.query("ROLELOG")
+    assert [(x["by"], x["member"], x["from"], x["to"]) for x in log[-1:]] == [("id-ana", "id-leo", "member", "club-admin")]
 
 
 def test_revision_de_talento(api, monkeypatch):

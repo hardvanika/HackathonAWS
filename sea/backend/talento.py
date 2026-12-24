@@ -286,9 +286,9 @@ def review_company(me, cid, to, grant, revoke):
     if f["status"] == to:
         return
     if to == "approved":
-        grant(f["email"], f.get("company") or f["name"])
+        grant(me, f["email"], f.get("company") or f["name"])
     else:
-        revoke(f["email"])
+        revoke(me, f["email"])
     # La aprobada no caduca: si no, desaparecería de la lista con el acceso puesto
     table.update_item(Key={"PK": f["PK"], "SK": f["SK"]}, ExpressionAttributeNames={"#s": "status"},
                       UpdateExpression="SET #s = :s" + (" REMOVE expires" if to == "approved" else ""), ExpressionAttributeValues={":s": to})

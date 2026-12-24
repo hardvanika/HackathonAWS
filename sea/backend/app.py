@@ -738,9 +738,9 @@ def export_me(event):
     sub = get(f"SUB#{me.email}", "NEWS")
     forms = [f for k in KINDS
              for f in query(f"FORM#{k}", FilterExpression=Attr("email").eq(me.email))]
-    clean = lambda i: {k: talento.public_cv(v) if k == "cv" else v for k, v in i.items() if k not in PRIVATE or k in ("consentAt", "createdAt")}
+    clean = lambda i: {k: talento.public_cv(v) if k == "cv" else {"status": v["status"], "note": v["note"]} if k == "review" and v else v for k, v in i.items() if k not in PRIVATE or k in ("consentAt", "createdAt")}
     return resp(200, {"profile": clean(me.p or {}), "events": [{**ticket_out(e, r), "signedUpAt": r["at"]} for e, r in my_regs(me.uid)],
-                      "newsletter": clean(sub) if sub else None, "forms": [clean(f) for f in forms],
+                      "newsletter": clean(sub) if sub else None, "forms": [{k: v for k, v in clean(f).items() if k not in ("note", "by")} for f in forms],
                       "cv": talento.signed(me.p["cv"]) if me.p and me.p.get("cv") else None,
                       "talentRequests": talento.requests(me) if TALENT else []})
 
@@ -765,6 +765,8 @@ def delete_me(event):
         for f in query(f"FORM#{k}", FilterExpression=Attr("email").eq(me.email)):
             delete(f["PK"], f["SK"])
     talento.forget(me.uid)
+    for x in query("ROLELOG", FilterExpression=Attr("member").eq(me.uid)):
+        delete(x["PK"], x["SK"])
     delete(f"SUB#{me.email}", "NEWS")
     delete(f"EMAIL#{me.email}", "USER")
     delete(f"USER#{me.uid}", "PROFILE")
@@ -780,15 +782,31 @@ def club_in(club):
     return club
 
 
+def shown(p):
+    """Ficha para quien administra: sin lo que se prometió que nadie ve por nombre, y el teléfono solo con permiso."""
+    out = card(p)
+    for k in ("free", "points", "events", "cv", "talent", "partnersOk", "review"):
+        out.pop(k, None)
+    if not out.get("whatsappOk"):
+        out.pop("phone", None)
+    return out
+
+
 def members(event, club):
     Me(event).need(club_in(club))
-    out = [card(p) for p in query(f"CLUB#{club}", gsi=True)]
-    for p in out:
-        for k in ("free", "points", "events", "cv", "talent", "partnersOk", "review"):  # la ficha promete que nadie los ve por nombre
-            p.pop(k, None)
-        if not p.get("whatsappOk"):
-            p.pop("phone", None)
-    return resp(200, {"members": out})
+    return resp(200, {"members": [shown(p) for p in query(f"CLUB#{club}", gsi=True)]})
+
+
+def people(event):
+    """Todas las fichas, también las que no tienen club, como las de empresas."""
+    Me(event).need_sea()
+    args, out = {"FilterExpression": Attr("SK").eq("PROFILE")}, []
+    while True:
+        r = table.scan(**args)
+        out += [{**shown(p), **({"role": "sea-admin", "fixed": True} if p["email"] in ADMIN_EMAILS else {})} for p in r["Items"]]
+        if "LastEvaluatedKey" not in r:
+            return resp(200, {"people": sorted(out, key=lambda x: x["name"].lower())})
+        args["ExclusiveStartKey"] = r["LastEvaluatedKey"]
 
 
 def talent(event):
@@ -817,23 +835,48 @@ def review_company(event, cid):
     return resp(200, {"ok": True})
 
 
-def make_company(email, company):
-    """Da acceso a una empresa. Sin cuenta todavía, queda aprobada para cuando la cree: entonces devuelve False."""
+def person(email):
     ref = get(f"EMAIL#{email}", "USER")
-    if not ref:
+    return get(f"USER#{ref['uid']}", "PROFILE") if ref else None
+
+
+def change_role(me, p, role, club="", company=""):
+    """Único sitio que cambia roles: protege a los admins fijos y deja apuntado quién hizo cada cambio."""
+    if p["email"] in ADMIN_EMAILS:
+        raise HttpError(409, "This person always runs the platform. Their role cannot be changed here.", "fixed_admin")
+    if p["id"] == me.uid and role != "sea-admin":
+        raise HttpError(409, "You cannot take away your own access. Ask another SEA admin.", "is_you")
+    v = {"role": role, "company": company}
+    if club:
+        v.update(club=club, GSI1PK=f"CLUB#{club}", GSI1SK=f"{p['name'].lower()}#{p['id']}")
+    update(f"USER#{p['id']}", "PROFILE", v, "attribute_exists(PK)")
+    log_role(me, p["id"], p.get("role", "member"), role, club or p.get("club", ""))
+
+
+def log_role(me, uid, old, new, club=""):
+    at = now_iso()
+    table.put_item(Item={"PK": "ROLELOG", "SK": f"{at}#{secrets.token_hex(4)}", "at": at, "by": me.uid, "member": uid, "from": old,
+                         "to": new, "club": club})
+
+
+def make_company(me, email, company):
+    """Da acceso a una empresa. Sin cuenta todavía, queda aprobada para cuando la cree: entonces devuelve False."""
+    p = person(email)
+    if not p:
         table.put_item(Item={"PK": f"EMAIL#{email}", "SK": "ROLE", "company": company})
+        log_role(me, "", "", "company")
         return False
-    if (get(f"USER#{ref['uid']}", "PROFILE") or {}).get("role") in ("club-admin", "sea-admin"):
+    if p.get("role") in ("club-admin", "sea-admin"):
         raise HttpError(409, "This person is an admin. Change their role first.", "is_admin")
-    update(f"USER#{ref['uid']}", "PROFILE", {"role": "company", "company": company}, "attribute_exists(PK)")
+    change_role(me, p, "company", company=company)
     return True
 
 
-def drop_company(email):
+def drop_company(me, email):
     delete(f"EMAIL#{email}", "ROLE")
-    ref = get(f"EMAIL#{email}", "USER")
-    if ref and (get(f"USER#{ref['uid']}", "PROFILE") or {}).get("role") == "company":
-        update(f"USER#{ref['uid']}", "PROFILE", {"role": "member", "company": ""}, "attribute_exists(PK)")
+    p = person(email)
+    if p and p.get("role") == "company":
+        change_role(me, p, "member")
 
 
 def save_talent(event, mid):
@@ -1108,28 +1151,51 @@ def set_luma(event, club):
     return resp(200, {"ok": True, "events": n})
 
 
+FORM_STATUS = {"contact": ("new", "done"), **{k: ("new", "accepted", "declined") for k in ("club", "team", "member")}}
+
+
+def form_out(f):
+    return {"status": "pending" if f["kind"] == "company" else "new", "note": "", "by": "", "answeredAt": "",
+            **{k: v for k, v in f.items() if k not in ("PK", "SK", "expires")}, "id": f["SK"].split("#")[1]}
+
+
 def forms(event):
     Me(event).need_sea()
     kind = (event.get("queryStringParameters") or {}).get("kind", "")
-    items = query(f"FORM#{kind}", ScanIndexForward=False)
-    return resp(200, {"forms": [{k: v for k, v in i.items() if k not in ("PK", "SK", "expires")} for i in items]})
+    return resp(200, {"forms": [form_out(f) for f in query(f"FORM#{kind}", ScanIndexForward=False)]})
+
+
+def set_form(event, kind, fid):
+    """Solo apunta el estado y la nota interna: no manda ningún email."""
+    me, d = Me(event), body_of(event)
+    me.need_sea()
+    if kind not in FORM_STATUS or ("status" in d and d["status"] not in FORM_STATUS[kind]):
+        raise HttpError(400, "Bad request")
+    f = next((x for x in query(f"FORM#{kind}") if x["SK"].endswith(f"#{fid}")), None)
+    if not f:
+        raise HttpError(404, "We cannot find that request.", "no_form")
+    v = {"by": (me.p or {}).get("name") or me.name or "SEA"}
+    if "note" in d:
+        v["note"] = s(d, "note", 1000)
+    if "status" in d and d["status"] != f.get("status", "new"):
+        v.update(status=d["status"], answeredAt="" if d["status"] == "new" else now_iso())
+    return resp(200, {"form": form_out(update(f["PK"], f["SK"], v, "attribute_exists(PK)"))})
 
 
 def set_role(event):
-    Me(event).need_sea()
-    d = body_of(event)
-    if d.get("role") == "company":
-        return resp(200, {"ok": True, "waiting": not make_company(email_in(d), s(d, "company", 100, need=True))})
-    ref = get(f"EMAIL#{email_in(d)}", "USER")
-    if not ref:
-        raise HttpError(404, "That person needs to create an account first.", "no_user")
-    role, club = d.get("role"), s(d, "club", 20)
+    me, d = Me(event), body_of(event)
+    me.need_sea()
+    email, role, club = email_in(d), d.get("role"), s(d, "club", 20)
+    if role == "company":
+        return resp(200, {"ok": True, "waiting": not make_company(me, email, s(d, "company", 100, need=True))})
     if role not in ("member", "club-admin", "sea-admin") or (club and club not in CLUBS):
         raise HttpError(400, "Bad request")
-    v = {"role": role}
-    if club:
-        v.update(club=club, GSI1PK=f"CLUB#{club}")
-    update(f"USER#{ref['uid']}", "PROFILE", v, "attribute_exists(PK)")
+    if role == "club-admin" and not club:
+        raise HttpError(400, "Choose the club this person runs.", "missing_club")
+    p = person(email)
+    if not p:
+        raise HttpError(404, "That person needs to create an account first.", "no_user")
+    change_role(me, p, role, club)
     return resp(200, {"ok": True})
 
 
@@ -1337,7 +1403,8 @@ ROUTES = [(m, re.compile("^/api" + p + "$"), f) for m, p, f in [
     ("GET", "/talent/requests", talent_requests), ("POST", "/talent/([^/]+)/requests", ask_talent),
     ("PUT", "/talent/requests/([a-f0-9]+)", answer_talent),
     ("GET", "/talent/requests/([a-f0-9]+)/cv", lambda e, r: resp(200, talento.cv_url(Me(e), r))),
-    *[(m, "/me/cv", cv) for m in ("GET", "POST", "PUT", "DELETE")], ("GET", "/admin/forms", forms), ("POST", "/admin/roles", set_role),
+    *[(m, "/me/cv", cv) for m in ("GET", "POST", "PUT", "DELETE")], ("GET", "/admin/forms", forms),
+    ("PUT", "/admin/forms/([a-z]+)/([a-f0-9]+)", set_form), ("GET", "/admin/people", people), ("POST", "/admin/roles", set_role),
     ("POST", "/admin/newsletter", newsletter)]]
 
 

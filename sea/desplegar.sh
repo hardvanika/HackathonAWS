@@ -53,7 +53,7 @@ out() { aws cloudformation describe-stacks --stack-name "$STACK" --query "Stacks
 
 SITE=$(mktemp -d); trap 'rm -rf "$SITE"' EXIT
 cp -r "$WEB/home/." "$SITE/"
-for d in profile event-admin site-edit talent; do [[ -d "$WEB/$d" ]] && cp -r "$WEB/$d" "$SITE/$d"; done
+for d in profile event-admin site-edit talent admin; do [[ -d "$WEB/$d" ]] && cp -r "$WEB/$d" "$SITE/$d"; done
 rm -f "$SITE"/*/*.md "$SITE"/*/*.py "$SITE"/site-edit/demo-*  # notas y pruebas que no son de la web
 cp web/sea-api.js "$SITE/"
 BUCKET=$(out SiteBucket)
@@ -66,7 +66,7 @@ aws cloudfront create-invalidation --distribution-id "$(out DistributionId)" --p
 [[ -f semilla.json ]] && aws lambda invoke --function-name "$(out JobsFunction)" --cli-binary-format raw-in-base64-out --payload file://semilla.json /dev/null >/dev/null
 
 URL=$(out SiteUrl)
-echo; for p in / /profile/ /event-admin/ /sea-api.js /api/config /api/events /api/calendar.ics; do
+echo; for p in / /profile/ /event-admin/ /talent/ /admin/ /sea-api.js /api/config /api/events /api/calendar.ics; do
   printf '%s %s\n' "$(curl -s -o /dev/null -w '%{http_code}' "$URL$p")" "$p"; done
 [[ $(curl -s -o /dev/null -w '%{http_code}' "$URL/api/me") == 401 ]] && echo "401 /api/me (bien: exige entrar)"
 echo; echo "Listo: $URL"
