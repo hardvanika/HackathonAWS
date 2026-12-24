@@ -138,6 +138,7 @@
       const r = await cognito('InitiateAuth', {AuthFlow: 'USER_PASSWORD_AUTH', AuthParameters: {USERNAME: mail(email), PASSWORD: password}});
       if (!r.AuthenticationResult) throw fail('Please set a new password with "Forgot password".', 400, r.ChallengeName);
       keep(r.AuthenticationResult);
+      menu();
       const w = read(WAIT);
       let me = await SEA.me();
       if (!me.complete && w?.email === mail(email)) { try { me = await SEA.setup(w) } catch {} }
@@ -158,6 +159,7 @@
     signOut: async () => {
       const x = read(KEY);
       write(KEY);
+      document.querySelectorAll('header nav a[href="/admin/"]').forEach(a => a.remove());
       if (x?.refresh) await cognito('RevokeToken', {Token: x.refresh}).catch(() => {});
     },
     forgot: email => cognito('ForgotPassword', {Username: mail(email)}).then(() => {}),
@@ -222,4 +224,7 @@
     askTalent: (id, d) => call('POST', `/talent/${q(id)}/requests`, d),
     answerTalent: (id, status) => call('PUT', `/talent/requests/${q(id)}`, {status})
   };
+  // «Admin» en el menú de cada página, si entra alguien de SEA. Lo decide /admin/menu.js, que no lo repite
+  const menu = () => document.head.append(Object.assign(document.createElement('script'), {src: '/admin/menu.js'}));
+  ready.then(on => { if (on && SEA.signedIn()) menu() });
 })();
