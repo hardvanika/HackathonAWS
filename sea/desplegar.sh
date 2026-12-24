@@ -29,6 +29,7 @@ if [[ -n "$SES_FROM" ]]; then
     else echo "Correo: SES sigue en modo de prueba, solo llega a direcciones verificadas. Los códigos de las cuentas sí llegan (50 al día)."; fi
   else echo "Correo: $SES_FROM no está verificado en SES, así que no se manda. Los códigos de las cuentas sí llegan (50 al día)."; fi
 else echo "Correo: sin remitente. Los códigos de las cuentas sí llegan (50 al día)."; fi
+[[ -n "${TALENT:-}" ]] && PARAMS+=("Talent=$TALENT")  # portal de CVs: TALENT=true solo con aviso legal y privacidad
 [[ -n "${NOTIFY_EMAIL:-}" ]] && PARAMS+=("NotifyEmail=$NOTIFY_EMAIL")
 
 # Entrar con Google: con las claves de `bash claves.sh entrar-google` y la dirección del primer despliegue
@@ -52,7 +53,8 @@ out() { aws cloudformation describe-stacks --stack-name "$STACK" --query "Stacks
 
 SITE=$(mktemp -d); trap 'rm -rf "$SITE"' EXIT
 cp -r "$WEB/home/." "$SITE/"
-for d in profile event-admin site-edit; do [[ -d "$WEB/$d" ]] && cp -r "$WEB/$d" "$SITE/$d"; done
+for d in profile event-admin site-edit talent; do [[ -d "$WEB/$d" ]] && cp -r "$WEB/$d" "$SITE/$d"; done
+rm -f "$SITE"/*/*.md "$SITE"/*/*.py "$SITE"/site-edit/demo-*  # notas y pruebas que no son de la web
 cp web/sea-api.js "$SITE/"
 BUCKET=$(out SiteBucket)
 # Las páginas y los scripts se piden de nuevo cada vez; fotos y letras se guardan un día

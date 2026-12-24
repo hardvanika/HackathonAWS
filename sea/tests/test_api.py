@@ -14,7 +14,7 @@ import pytest
 from moto import mock_aws
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "backend"))
-os.environ.update(TABLE="t", MEDIA_BUCKET="media-sea", AWS_DEFAULT_REGION="eu-north-1", AWS_REGION="eu-north-1", SES_FROM="hola@sea.test",
+os.environ.update(TABLE="t", MEDIA_BUCKET="media-sea", CV_BUCKET="cv-sea", TALENT="true", AWS_DEFAULT_REGION="eu-north-1", AWS_REGION="eu-north-1", SES_FROM="hola@sea.test",
                   AWS_ACCESS_KEY_ID="x", AWS_SECRET_ACCESS_KEY="x", ADMIN_EMAILS="jefe@sea.test", JOBS_FUNCTION="jobs",
                   NOTIFY_EMAIL="equipo@sea.test")
 TOMORROW = (datetime.now(timezone.utc) + timedelta(hours=20)).strftime("%Y-%m-%d")
@@ -32,7 +32,8 @@ def api(monkeypatch):
             KeySchema=[{"AttributeName": "PK", "KeyType": "HASH"}, {"AttributeName": "SK", "KeyType": "RANGE"}],
             GlobalSecondaryIndexes=[{"IndexName": "GSI1", "Projection": {"ProjectionType": "ALL"}, "KeySchema": [
                 {"AttributeName": "GSI1PK", "KeyType": "HASH"}, {"AttributeName": "GSI1SK", "KeyType": "RANGE"}]}])
-        core.s3.create_bucket(Bucket="media-sea", CreateBucketConfiguration={"LocationConstraint": "eu-north-1"})
+        for b in ("media-sea", "cv-sea"):
+            core.s3.create_bucket(Bucket=b, CreateBucketConfiguration={"LocationConstraint": "eu-north-1"})
         core._secret = None
         core._params.update(at=time.time(), v={"site_url": "https://sea.test"})
         mails = []
@@ -88,16 +89,13 @@ def test_ficha(api):
 def test_club_y_telefonos(api):
     for u, c in (("ana", "UC3M"), ("leo", "UC3M"), ("eva", "UPM")):
         api.user(u, c)
-        api("PUT", "/me", {"phone": "+34600000001", "whatsappOk": u == "ana", "partnersOk": u == "eva", "degree": "=1+1"}, u)
+        api("PUT", "/me", {"phone": "+34600000001", "whatsappOk": u == "ana", "degree": "=1+1"}, u)
     api("GET", "/clubs/UC3M/members", who="ana", code=403)
     api("POST", "/admin/roles", {"email": "leo@sea.test", "role": "club-admin"}, "ana", code=403)
     api("POST", "/admin/roles", {"email": "leo@sea.test", "role": "club-admin"}, "jefe")
     m = {x["email"]: x for x in api("GET", "/clubs/UC3M/members", who="leo")["members"]}
     assert "phone" in m["ana@sea.test"] and "phone" not in m["leo@sea.test"] and "eva@sea.test" not in m
     api("GET", "/clubs/UPM/members", who="leo", code=403)
-    api("POST", "/admin/roles", {"email": "ana@sea.test", "role": "company"}, "jefe")
-    t = api("GET", "/talent", who="ana")["members"]
-    assert [x["name"] for x in t] == ["Eva Pérez"] and not {"email", "phone"} & set(t[0])
     s = api("POST", "/clubs/UC3M/export", who="leo")
     tok = s["url"].split("t=")[1]
     text = api("GET", "/sheet.csv", qs={"t": tok})["body"]
@@ -311,7 +309,7 @@ def test_google_es_la_misma_persona(api):
 
 def test_contenido(api):
     api.user("ana")
-    ok = {"items": [{"title": "Hola: qué tal", "url": "https://a.test/x", "photo": "/media/content/ab.jpg"}]}
+    ok = {"items": [{"title": "Hola: qué tal", "topic": "Madrid", "url": "https://a.test/x", "photo": "/media/content/ab.jpg"}]}
     assert api("GET", "/content") == {"content": {}}
     api("PUT", "/content/newsletter", {"data": ok, "version": 0}, "ana", code=403)
     api("PUT", "/content/otra", {"data": ok, "version": 0}, "jefe", code=404)
@@ -331,6 +329,66 @@ def test_contenido(api):
     api("PUT", "/content/texts", {"data": {"a": "ñ" * 155_000}, "version": 1}, "jefe", code=413)
     api("POST", "/content/photo", {"type": "image/jpeg"}, "ana", code=403)
     assert api("POST", "/content/photo", {"type": "image/jpeg"}, "jefe")["photo"].startswith("/media/content/")
+
+
+def cv(api, who, data=b"%PDF-1.4 /Type /Pages /Type /Page x", code=200):
+    p = api("POST", "/me/cv", who=who)
+    api.mod.s3.put_object(Bucket="cv-sea", Key=p["fields"]["key"], Body=data)
+    return api("PUT", "/me/cv", {"key": p["fields"]["key"], "name": "mi cv.pdf"}, who, code=code)
+
+
+def test_talento(api, monkeypatch):
+    objects = lambda: api.mod.s3.list_objects_v2(Bucket="cv-sea").get("Contents", [])
+    api.user("ana"), api.user("leo")
+    api("PUT", "/me", {"partnersOk": True}, "ana")
+    api("POST", "/admin/roles", {"email": "acme@sea.test", "role": "company", "company": "Acme"}, "jefe")
+    api("GET", "/me", who="acme")
+    assert api("GET", "/talent", who="acme")["members"] == []  # con permiso pero sin CV no sale
+    cv(api, "ana", b"<html>", code=400)
+    assert not objects()
+    assert cv(api, "ana")["cv"]["pages"] == 1 and cv(api, "ana")["cv"]["name"] == "mi cv.pdf"
+    assert len(objects()) == 1
+    api("PUT", "/me/cv", {"key": objects()[0]["Key"]}, "leo", code=400)
+    me = api("PUT", "/me", {"partnersOk": True, "talent": {"work": ["Internship"], "url": "github.com/a", "x": 1}}, "ana")
+    assert "key" not in me["cv"] and me["talent"]["url"] == "https://github.com/a" and "x" not in me["talent"]
+    api("GET", "/talent", who="leo", code=403), api("GET", "/talent", who="jefe", code=403)
+    c = api("GET", "/me", who="acme")
+    assert (c["complete"], c["role"], c["company"]) == (True, "company", "Acme")
+    t = api("GET", "/talent", who="acme")["members"]
+    assert [x["name"] for x in t] == ["Ana P."] and not {"email", "phone", "cv", "photo", "linkedin"} & set(t[0])
+    assert "ana@" not in json.dumps(t) and "Pérez" not in json.dumps(t)
+    api("PUT", f"/talent/{t[0]['id']}/saved", {"saved": True}, "acme")
+    assert api("GET", "/talent", who="acme")["members"][0]["saved"] is True
+    d = {"role": "Backend", "work": "Internship", "message": "Hola"}
+    api("POST", f"/talent/{t[0]['id']}/requests", d, "leo", code=403)
+    r = api("POST", f"/talent/{t[0]['id']}/requests", d, "acme")["request"]
+    assert (r["name"], r["email"], r["status"]) == ("Ana P.", "", "waiting")
+    api("POST", f"/talent/{t[0]['id']}/requests", d, "acme", code=409)
+    api("GET", f"/talent/requests/{r['id']}/cv", who="acme", code=404)
+    api("PUT", f"/talent/requests/{r['id']}", {"status": "accepted"}, "acme", code=404)
+    assert api("GET", "/talent/requests", who="ana")["requests"][0]["company"] == "Acme"
+    api("PUT", f"/talent/requests/{r['id']}", {"status": "accepted"}, "ana")
+    seen = api("GET", "/talent/requests", who="acme")["requests"][0]
+    assert (seen["name"], seen["email"]) == ("Ana Pérez", "ana@sea.test")
+    assert "X-Amz-Signature" in api("GET", f"/talent/requests/{r['id']}/cv", who="acme")["url"] or "Signature" in \
+        api("GET", f"/talent/requests/{r['id']}/cv", who="acme")["url"]
+    api("PUT", "/me", {"partnersOk": False}, "ana")
+    api("GET", f"/talent/requests/{r['id']}/cv", who="acme", code=404)
+    seen = api("GET", "/talent/requests", who="acme")["requests"][0]
+    assert (seen["status"], seen["name"], seen["email"], seen["person"]) == ("closed", "Ana P.", "", "id-ana")
+    api("DELETE", "/me/cv", who="ana")
+    seen = api("GET", "/talent/requests", who="acme")["requests"][0]
+    assert (seen["status"], seen["name"], seen["email"]) == ("closed", "Ana P.", "") and not objects()
+    cv(api, "ana")
+    api("PUT", "/me", {"partnersOk": True}, "ana")
+    r = api("POST", f"/talent/{t[0]['id']}/requests", d, "acme")["request"]
+    api("PUT", f"/talent/requests/{r['id']}", {"status": "declined"}, "ana")
+    assert api("POST", f"/talent/{t[0]['id']}/requests", d, "acme", code=409)["code"] == "declined"
+    api("DELETE", "/me", who="ana")
+    left = [i for i in api.mod.table.scan()["Items"] if "id-ana" in json.dumps(i, default=str) or "ana@" in json.dumps(i, default=str)]
+    assert not left and not objects()
+    monkeypatch.setattr(api.mod.talento, "TALENT", False)
+    api("POST", "/me/cv", who="leo", code=501), api("GET", "/talent", who="acme", code=501)
 
 
 def test_mis_datos(api):

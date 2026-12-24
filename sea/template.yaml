@@ -14,6 +14,7 @@ Parameters:
   SiteUrl: {Type: String, Default: '', Description: 'Dirección de la web, para volver de Google. La pone desplegar.sh.'}
   GoogleId: {Type: String, Default: '', Description: 'ID de cliente de Google para entrar con Google. Vacío = sin ese botón.'}
   GoogleSecret: {Type: String, Default: '', NoEcho: true}
+  Talent: {Type: String, Default: 'false', AllowedValues: ['true', 'false'], Description: Portal de CVs. No activar sin aviso legal y política de privacidad.}
 
 Conditions:
   Google: !And [!Not [!Equals [!Ref GoogleId, '']], !Not [!Equals [!Ref SiteUrl, '']]]
@@ -31,6 +32,8 @@ Globals:
         USER_POOL_ID: !Ref UserPool
         USER_POOL_CLIENT_ID: !Ref UserPoolClient
         MEDIA_BUCKET: !Ref MediaBucket
+        CV_BUCKET: !Ref CvBucket
+        TALENT: !Ref Talent
         ADMIN_EMAILS: !Ref AdminEmails
         SES_FROM: !Ref SesFrom
         NOTIFY_EMAIL: !Ref NotifyEmail
@@ -174,7 +177,8 @@ Resources:
         - Statement:
             - {Effect: Allow, Action: ['cognito-idp:AdminDeleteUser', 'cognito-idp:ListUsers'], Resource: !GetAtt UserPool.Arn}
             - {Effect: Allow, Action: ['s3:PutObject', 's3:DeleteObject'], Resource: !Sub '${MediaBucket.Arn}/media/*'}
-            - {Effect: Allow, Action: 's3:ListBucket', Resource: !GetAtt MediaBucket.Arn}
+            - {Effect: Allow, Action: ['s3:PutObject', 's3:GetObject', 's3:DeleteObject'], Resource: !Sub '${CvBucket.Arn}/*'}
+            - {Effect: Allow, Action: 's3:ListBucket', Resource: [!GetAtt MediaBucket.Arn, !GetAtt CvBucket.Arn]}
             - {Effect: Allow, Action: 'ses:SendEmail', Resource: !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:*'}
             - {Effect: Allow, Action: 'ssm:GetParametersByPath', Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/sea/${Stage}'}
       Events:
@@ -229,6 +233,18 @@ Resources:
       PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
       CorsConfiguration:
         CorsRules: [{AllowedMethods: [POST], AllowedOrigins: ['*'], AllowedHeaders: ['*'], MaxAge: 3600}]
+
+  # CVs: sin CloudFront y sin acceso público. Solo se abren con enlaces firmados de 5 minutos
+  CvBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      BucketEncryption: {ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]}
+      LifecycleConfiguration: {Rules: [{Id: subidas-a-medias, Prefix: tmp/, Status: Enabled, ExpirationInDays: 1}]}
+      CorsConfiguration:
+        CorsRules: [{AllowedMethods: [GET, POST], AllowedOrigins: ['*'], AllowedHeaders: ['*'], MaxAge: 3600}]
 
   OAC:
     Type: AWS::CloudFront::OriginAccessControl

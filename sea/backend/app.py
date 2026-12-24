@@ -30,8 +30,9 @@ from botocore.exceptions import ClientError
 import calendario
 import correo
 import pagos
+import talento
 import wallet
-from core import (ADMIN_EMAILS, CLIENT_ID, CLUBS, EMAIL_RE, JOBS_FUNCTION, LOGIN_DOMAIN, MEDIA_BUCKET, POOL, REGION, URL_RE,
+from core import (ADMIN_EMAILS, CLIENT_ID, CLUBS, EMAIL_RE, JOBS_FUNCTION, LOGIN_DOMAIN, MEDIA_BUCKET, POOL, REGION, TALENT, URL_RE,
                   HttpError, cognito, delete, event_times, get, in_days, lam, limit, now, now_iso, query, s3, sign, site, table,
                   to_madrid, to_utc, tx, tx_reasons, unsign, update)
 
@@ -41,7 +42,8 @@ TEXT = {"name": 80, "headline": 120, "university": 80, "degree": 100, "year": 20
 LISTS = {"interests": 20, "skills": 20, "lookingFor": 10, "free": 21}
 LINKS = ("linkedin", "github", "website")
 BOOLS = ("whatsappOk", "partnersOk")
-PRIVATE = ("PK", "SK", "GSI1PK", "GSI1SK", "calVersion", "consentAt", "createdAt")
+KINDS = ("club", "team", "member", "contact", "company")
+PRIVATE = ("PK", "SK", "GSI1PK", "GSI1SK", "calVersion", "consentAt", "createdAt", "attended")
 
 
 # ---------------- entrada y salida ----------------
@@ -160,6 +162,8 @@ class Me:
 def card(p, role=None):
     out = {k: v for k, v in p.items() if k not in PRIVATE}
     out["photo"] = out.get("photo") or ""
+    out["cv"] = talento.public_cv(p.get("cv"))
+    out["events"] = p.get("attended", 0)
     out["role"] = role or out.get("role", "member")
     return out
 
@@ -168,18 +172,18 @@ def card(p, role=None):
 def config(event):
     from core import SES_FROM
     return resp(200, {"auth": {"region": REGION, "clientId": CLIENT_ID, "domain": LOGIN_DOMAIN}, "clubs": CLUBS, "features": {
-        "email": bool(SES_FROM), "google": bool(LOGIN_DOMAIN), "payments": bool(pagos.key()), "googleWallet": wallet.google_on(),
+        "email": bool(SES_FROM), "google": bool(LOGIN_DOMAIN), "talent": TALENT, "payments": bool(pagos.key()), "googleWallet": wallet.google_on(),
         "appleWallet": wallet.apple_on()}})
 
 
-FORM = {"name": 80, "university": 80, "degree": 100, "role": 80, "club": 80, "department": 30, "hasClub": 80,
+FORM = {"name": 80, "university": 80, "degree": 100, "role": 80, "club": 80, "company": 100, "department": 30, "hasClub": 80,
         "about": 80, "message": 4000}
 
 
 def send_form(event):
     d = body_of(event)
     kind = d.get("kind")
-    if kind not in ("club", "team", "member", "contact"):
+    if kind not in KINDS:
         raise HttpError(400, "Bad request")
     if d.get("nickname"):  # campo trampa: solo lo rellenan los robots
         return resp(200, {"ok": True})
@@ -192,7 +196,7 @@ def send_form(event):
     table.put_item(Item={**{k: v for k, v in item.items() if v}, "PK": f"FORM#{kind}", "SK": f"{at}#{fid}", "kind": kind,
                          "at": at, "expires": in_days(365)})
     label = {"club": "Your club's application", "team": "Your team application", "member": "Your application",
-             "contact": "Your message"}[kind]
+             "contact": "Your message", "company": "Your request"}[kind]
     correo.send(item["email"], f"{label} is with us", [
         f"Hi {item['name'].split()[0]},", "Thanks for writing to SEA. We have what you sent us and a person from the team will read it.",
         "If you want to add something, reply to this email."])
@@ -596,6 +600,15 @@ def apple_file(event):
 def get_me(event):
     me = Me(event)
     if not me.p:
+        ok = get(f"EMAIL#{me.email}", "ROLE")
+        if ok:  # empresa aprobada por SEA: no pasa por universidad ni club
+            table.put_item(Item={"PK": f"USER#{me.uid}", "SK": "PROFILE", "id": me.uid, "email": me.email, "club": "", "points": 0,
+                                 "name": me.name or ok["company"], "company": ok["company"], "role": "company", "calVersion": 1,
+                                 "notify": {"confirmations": True, "reminders": True, "newsletter": False},
+                                 "consentAt": now_iso(), "createdAt": now_iso()})
+            table.put_item(Item={"PK": f"EMAIL#{me.email}", "SK": "USER", "uid": me.uid})
+            delete(f"EMAIL#{me.email}", "ROLE")
+            return get_me(event)
         return resp(200, {"id": me.uid, "email": me.email, "name": me.name, "role": me.role, "complete": False})
     return resp(200, {**card(me.p, me.role), "complete": True})
 
@@ -645,6 +658,8 @@ def put_me(event):
     for k in BOOLS:
         if k in d:
             v[k] = d[k] is True
+    if "talent" in d:
+        v["talent"] = talento.clean(d["talent"], s, url_in)
     if "phone" in d:
         ph = re.sub(r"[\s().-]", "", s(d, "phone", 30))
         ph = "+34" + ph if re.fullmatch(r"[67]\d{8}", ph) else ph
@@ -716,11 +731,13 @@ def my_ics(event):
 def export_me(event):
     me = Me(event)
     sub = get(f"SUB#{me.email}", "NEWS")
-    forms = [f for k in ("club", "team", "member", "contact")
+    forms = [f for k in KINDS
              for f in query(f"FORM#{k}", FilterExpression=Attr("email").eq(me.email))]
-    clean = lambda i: {k: v for k, v in i.items() if k not in PRIVATE or k in ("consentAt", "createdAt")}
+    clean = lambda i: {k: talento.public_cv(v) if k == "cv" else v for k, v in i.items() if k not in PRIVATE or k in ("consentAt", "createdAt")}
     return resp(200, {"profile": clean(me.p or {}), "events": [{**ticket_out(e, r), "signedUpAt": r["at"]} for e, r in my_regs(me.uid)],
-                      "newsletter": clean(sub) if sub else None, "forms": [clean(f) for f in forms]})
+                      "newsletter": clean(sub) if sub else None, "forms": [clean(f) for f in forms],
+                      "cv": talento.signed(me.p["cv"]) if me.p and me.p.get("cv") else None,
+                      "talentRequests": talento.requests(me) if TALENT else []})
 
 
 def delete_me(event):
@@ -739,9 +756,10 @@ def delete_me(event):
     objs = s3.list_objects_v2(Bucket=MEDIA_BUCKET, Prefix=f"media/{me.uid}/").get("Contents", [])
     if objs:
         s3.delete_objects(Bucket=MEDIA_BUCKET, Delete={"Objects": [{"Key": o["Key"]} for o in objs]})
-    for k in ("club", "team", "member", "contact"):
+    for k in KINDS:
         for f in query(f"FORM#{k}", FilterExpression=Attr("email").eq(me.email)):
             delete(f["PK"], f["SK"])
+    talento.forget(me.uid)
     delete(f"SUB#{me.email}", "NEWS")
     delete(f"EMAIL#{me.email}", "USER")
     delete(f"USER#{me.uid}", "PROFILE")
@@ -761,7 +779,8 @@ def members(event, club):
     Me(event).need(club_in(club))
     out = [card(p) for p in query(f"CLUB#{club}", gsi=True)]
     for p in out:
-        p.pop("free", None), p.pop("points", None)  # la ficha promete que nadie los ve por nombre
+        for k in ("free", "points", "events", "cv", "talent", "partnersOk"):  # la ficha promete que nadie los ve por nombre
+            p.pop(k, None)
         if not p.get("whatsappOk"):
             p.pop("phone", None)
     return resp(200, {"members": out})
@@ -769,11 +788,40 @@ def members(event, club):
 
 def talent(event):
     me = Me(event)
-    if me.role not in ("company", "sea-admin"):
-        raise HttpError(403, "You do not have access to this.", "forbidden")
-    hide = ("email", "phone", "whatsappOk", "notify", "points", "free", "role")
-    return resp(200, {"members": [{k: v for k, v in card(p).items() if k not in hide}
-                                  for c in CLUBS for p in query(f"CLUB#{c}", gsi=True) if p.get("partnersOk")]})
+    talento.need_company(me)
+    return resp(200, {"members": talento.cards(me, [p for c in CLUBS for p in query(f"CLUB#{c}", gsi=True)])})
+
+
+def save_talent(event, mid):
+    talento.save(Me(event), mid, body_of(event).get("saved") is True)
+    return resp(200, {"ok": True})
+
+
+def talent_requests(event):
+    return resp(200, {"requests": talento.requests(Me(event))})
+
+
+def ask_talent(event, mid):
+    d = body_of(event)
+    return resp(200, {"request": talento.ask(Me(event), mid, s(d, "role", 80, need=True), s(d, "work", 60), s(d, "message", 1500, need=True))})
+
+
+def answer_talent(event, rid):
+    return resp(200, {"request": talento.answer(Me(event), rid, body_of(event).get("status"))})
+
+
+def cv(event):
+    """POST pide el enlace de subida; PUT confirma el archivo subido; DELETE lo borra."""
+    me, m = Me(event), event["requestContext"]["http"]["method"]
+    if m == "POST":
+        return resp(200, talento.cv_start(me))
+    if m == "PUT":
+        d = body_of(event)
+        return resp(200, {"cv": talento.cv_finish(me, s(d, "key", 200), s(d, "name", 200))})
+    if m == "DELETE":
+        talento.cv_delete(me)
+        return resp(200, {"ok": True})
+    return resp(200, talento.cv_url(me))
 
 
 def sheet(event, club, reset=False):
@@ -857,8 +905,8 @@ def arrive(r, here=True):
             raise
         return False
     if get(f"USER#{r['uid']}", "PROFILE"):
-        table.update_item(Key={"PK": f"USER#{r['uid']}", "SK": "PROFILE"}, UpdateExpression="ADD points :p",
-                          ExpressionAttributeValues={":p": POINTS_PER_EVENT if here else -POINTS_PER_EVENT})
+        table.update_item(Key={"PK": f"USER#{r['uid']}", "SK": "PROFILE"}, UpdateExpression="ADD points :p, attended :n",
+                          ExpressionAttributeValues={":p": POINTS_PER_EVENT if here else -POINTS_PER_EVENT, ":n": 1 if here else -1})
     return True
 
 
@@ -1026,7 +1074,12 @@ def forms(event):
 def set_role(event):
     Me(event).need_sea()
     d = body_of(event)
-    ref = get(f"EMAIL#{email_in(d)}", "USER")
+    ref, company = get(f"EMAIL#{email_in(d)}", "USER"), s(d, "company", 100)
+    if d.get("role") == "company" and not company:
+        raise HttpError(400, "Write the name of the company.", "missing_company")
+    if not ref and d.get("role") == "company":  # queda aprobada para cuando cree la cuenta
+        table.put_item(Item={"PK": f"EMAIL#{email_in(d)}", "SK": "ROLE", "company": company})
+        return resp(200, {"ok": True, "waiting": True})
     if not ref:
         raise HttpError(404, "That person needs to create an account first.", "no_user")
     role, club = d.get("role"), s(d, "club", 20)
@@ -1035,6 +1088,8 @@ def set_role(event):
     v = {"role": role}
     if club:
         v.update(club=club, GSI1PK=f"CLUB#{club}")
+    if role == "company":
+        v["company"] = company
     update(f"USER#{ref['uid']}", "PROFILE", v, "attribute_exists(PK)")
     return resp(200, {"ok": True})
 
@@ -1057,7 +1112,7 @@ def newsletter(event):
 # ---------------- contenido de la web, editable por SEA ----------------
 CONTENT_KEYS = ("newsletter", "team", "texts")
 VERSIONS = 20
-LINK_NAME = re.compile(r"(url|href|link|src|photo|image|img|pic)$", re.I)
+LINK_NAME = re.compile(r"(url|href|link|src|photo|image|img|^pic)$", re.I)  # «topic» no es una foto
 LINK_OK = re.compile(r"(https?://[^\s<>\"']+|mailto:[^\s<>\"']+|#[^\s<>\"']*|/(?![/\\\\])[^\s<>\"'\\\\]*|img/[\w@./-]+)?", re.I)
 
 
@@ -1237,7 +1292,11 @@ ROUTES = [(m, re.compile("^/api" + p + "$"), f) for m, p, f in [
     ("DELETE", C + "/export", lambda e, c: sheet(e, c, True)), ("PUT", C + "/luma", set_luma),
     ("GET", "/content", content), ("POST", "/content/photo", content_photo), ("PUT", "/content/([a-z]+)", save_content),
     ("GET", "/content/([a-z]+)/history", content_history), ("GET", r"/content/([a-z]+)/history/(\d{1,6})", content_version),
-    ("GET", "/talent", talent), ("GET", "/admin/forms", forms), ("POST", "/admin/roles", set_role),
+    ("GET", "/talent", talent), ("PUT", "/talent/([^/]+)/saved", save_talent),
+    ("GET", "/talent/requests", talent_requests), ("POST", "/talent/([^/]+)/requests", ask_talent),
+    ("PUT", "/talent/requests/([a-f0-9]+)", answer_talent),
+    ("GET", "/talent/requests/([a-f0-9]+)/cv", lambda e, r: resp(200, talento.cv_url(Me(e), r))),
+    *[(m, "/me/cv", cv) for m in ("GET", "POST", "PUT", "DELETE")], ("GET", "/admin/forms", forms), ("POST", "/admin/roles", set_role),
     ("POST", "/admin/newsletter", newsletter)]]
 
 

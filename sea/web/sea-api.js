@@ -105,11 +105,15 @@
     return new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(fail('Use a JPG, PNG or WebP photo.', 400, 'bad_photo')), 'image/jpeg', .86));
   };
 
-  const send = async (path, img) => {
-    const p = await call('POST', path, {type: 'image/jpeg'}), f = new FormData();
+  const upload = async (p, file) => {
+    const f = new FormData();
     Object.entries(p.fields).forEach(([k, v]) => f.append(k, v));
-    f.append('file', img);
-    if (!(await net(p.url, {method: 'POST', body: f})).ok) throw fail('The photo could not be uploaded. Please try again.', 502, 'bad_photo');
+    f.append('file', file);
+    if (!(await net(p.url, {method: 'POST', body: f})).ok) throw fail('The file could not be uploaded. Please try again.', 502, 'bad_upload');
+  };
+  const send = async (path, img) => {
+    const p = await call('POST', path, {type: 'image/jpeg'});
+    await upload(p, img);
     return p.photo;
   };
 
@@ -194,8 +198,23 @@
     contentVersion: async (key, version) => (await call('GET', `/content/${q(key)}/history/${version}`)).data,
     uploadContentPhoto: async file => ({photo: await send('/content/photo', await shrink(file, i => 1600 / Math.max(i.width, i.height)))}),
     forms: async kind => (await call('GET', '/admin/forms?kind=' + q(kind))).forms,
-    setRole: (email, role, club) => call('POST', '/admin/roles', {email, role, club}),
+    setRole: (email, role, club, company) => call('POST', '/admin/roles', {email, role, club, company: company || (role === 'company' ? club : '')}),
     sendNewsletter: d => call('POST', '/admin/newsletter', d),
-    talent: async () => (await call('GET', '/talent')).members
+    // Talento
+    talent: async () => (await call('GET', '/talent')).members,
+    uploadCv: async file => {
+      if (file.size > 5e6 || !(await file.slice(0, 1024).text()).includes('%PDF-')) throw fail('Use a PDF of up to 5 MB.', 400, 'bad_cv');
+      const p = await call('POST', '/me/cv');
+      await upload(p, new Blob([file], {type: 'application/pdf'}));
+      const {cv} = await call('PUT', '/me/cv', {key: p.fields.key, name: file.name});
+      if (!cv.pages) delete cv.pages;
+      return {cv};
+    },
+    deleteCv: () => call('DELETE', '/me/cv'),
+    cvUrl: id => call('GET', id ? `/talent/requests/${q(id)}/cv` : '/me/cv'),
+    saveTalent: (id, saved) => call('PUT', `/talent/${q(id)}/saved`, {saved}),
+    talentRequests: async () => (await call('GET', '/talent/requests')).requests,
+    askTalent: (id, d) => call('POST', `/talent/${q(id)}/requests`, d),
+    answerTalent: (id, status) => call('PUT', `/talent/requests/${q(id)}`, {status})
   };
 })();

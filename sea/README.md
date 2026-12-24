@@ -24,6 +24,7 @@ El script para si la cuenta no es la de SEA. No toca el stack del hackathon. Los
 | Google Sheets | Ya funciona: fórmula `IMPORTDATA` con un enlace secreto que se puede anular. No lleva teléfonos |
 | Correo | Remitente verificado en SES (`SES_FROM=... bash desplegar.sh`) y salida del modo de prueba |
 | Entrar con Google | Cliente OAuth web en Google Cloud con la dirección que da `desplegar.sh`; `bash claves.sh entrar-google` y desplegar otra vez |
+| Portal de talento (CVs) | Apagado. `TALENT=true bash desplegar.sh` cuando haya aviso legal y política de privacidad |
 | Luma | El enlace iCal del calendario de cada club (`SEA.setLuma`). No necesita Luma Plus |
 | Stripe | `bash claves.sh stripe`. Solo acepta claves de prueba salvo `RealPayments=true` |
 | Google Wallet | `bash claves.sh google ...` (cuenta de emisor, gratis) |

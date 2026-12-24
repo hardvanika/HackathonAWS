@@ -20,6 +20,8 @@ POOL = os.environ.get("USER_POOL_ID", "")
 CLIENT_ID = os.environ.get("USER_POOL_CLIENT_ID", "")
 REGION = os.environ.get("AWS_REGION", "eu-north-1")
 MEDIA_BUCKET = os.environ.get("MEDIA_BUCKET", "")
+CV_BUCKET = os.environ.get("CV_BUCKET", "")
+TALENT = os.environ.get("TALENT", "false") == "true"
 SES_FROM = os.environ.get("SES_FROM", "")
 NOTIFY_EMAIL = os.environ.get("NOTIFY_EMAIL", "")
 SSM_PREFIX = os.environ.get("SSM_PREFIX", "/sea/pruebas")

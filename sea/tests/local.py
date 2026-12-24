@@ -15,7 +15,7 @@ HERE = Path(__file__).parents[1]
 WEB, PORT = Path(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 8000
 for k in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
     os.environ.pop(k, None)
-os.environ.update(TABLE="t", MEDIA_BUCKET="media-sea", AWS_DEFAULT_REGION="eu-north-1", AWS_REGION="eu-north-1", SES_FROM="hola@sea.test",
+os.environ.update(TABLE="t", MEDIA_BUCKET="media-sea", CV_BUCKET="cv-sea", TALENT="true", AWS_DEFAULT_REGION="eu-north-1", AWS_REGION="eu-north-1", SES_FROM="hola@sea.test",
                   AWS_ACCESS_KEY_ID="x", AWS_SECRET_ACCESS_KEY="x", ADMIN_EMAILS="jefe@sea.test", JOBS_FUNCTION="jobs", LOGIN_DOMAIN="login.sea.test")
 from moto import mock_aws  # noqa: E402
 
@@ -37,11 +37,12 @@ core.ddb_client.create_table(
     KeySchema=[{"AttributeName": "PK", "KeyType": "HASH"}, {"AttributeName": "SK", "KeyType": "RANGE"}],
     GlobalSecondaryIndexes=[{"IndexName": "GSI1", "Projection": {"ProjectionType": "ALL"}, "KeySchema": [
         {"AttributeName": "GSI1PK", "KeyType": "HASH"}, {"AttributeName": "GSI1SK", "KeyType": "RANGE"}]}])
-core.s3.create_bucket(Bucket="media-sea", CreateBucketConfiguration={"LocationConstraint": "eu-north-1"})
+for b in ("media-sea", "cv-sea"):
+    core.s3.create_bucket(Bucket=b, CreateBucketConfiguration={"LocationConstraint": "eu-north-1"})
 core._params.update(at=time.time() + 1e9, v={"site_url": f"http://localhost:{PORT}"})
 core.ses.send_email = lambda **k: print("CORREO", k["Destination"]["ToAddresses"], k["Content"]["Simple"]["Subject"]["Data"], flush=True)
 app.lam.invoke = lambda **k: app.jobs(json.loads(k["Payload"]), None)
-ROUTES = {"/": WEB / "home", "/profile/": WEB / "profile", "/event-admin/": WEB / "event-admin", "/site-edit/": WEB / "site-edit"}
+ROUTES = {"/": WEB / "home", "/profile/": WEB / "profile", "/event-admin/": WEB / "event-admin", "/site-edit/": WEB / "site-edit", "/talent/": WEB / "talent"}
 
 
 class H(BaseHTTPRequestHandler):
@@ -77,6 +78,8 @@ class H(BaseHTTPRequestHandler):
             return self.out(r["statusCode"], b, r["headers"].pop("content-type"), r["headers"])
         if u.path.startswith("/media/"):
             return self.out(200, core.s3.get_object(Bucket="media-sea", Key=u.path[1:])["Body"].read(), "image/jpeg")
+        if u.path.startswith("/_cv/"):  # el enlace firmado, que en AWS va directo a S3
+            return self.out(200, core.s3.get_object(Bucket="cv-sea", Key=u.path[5:])["Body"].read(), "application/pdf")
         if u.path == "/sea-api.js":
             return self.out(200, (HERE / "web/sea-api.js").read_bytes(), "text/javascript")
         base = max((k for k in ROUTES if u.path.startswith(k)), key=len)
@@ -104,7 +107,7 @@ class H(BaseHTTPRequestHandler):
     def upload(self, raw):
         m = BytesParser().parsebytes(b"Content-Type: " + self.headers["content-type"].encode() + b"\r\n\r\n" + raw)
         f = {p.get_param("name", header="content-disposition"): p.get_payload(decode=True) for p in m.get_payload()}
-        core.s3.put_object(Bucket="media-sea", Key=f["key"].decode(), Body=f["file"])
+        core.s3.put_object(Bucket="media-sea" if f["key"].startswith(b"media/") else "cv-sea", Key=f["key"].decode(), Body=f["file"])
         self.out(204, b"")
 
 
