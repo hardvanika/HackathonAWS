@@ -1,0 +1,137 @@
+{
+ "job": "seed",
+ "events": [
+  {
+   "date": "2026-12-04",
+   "from": "18:00",
+   "to": "20:00",
+   "title": "AWS x SEA Hackathon",
+   "club": "SEA",
+   "type": "Hackathon",
+   "place": "UC3M Puerta de Toledo",
+   "open": true,
+   "text": "Pairs of students, two hours and one platform to build on AWS.",
+   "id": "ej-01"
+  },
+  {
+   "date": "2027-01-14",
+   "from": "19:00",
+   "to": "21:00",
+   "title": "Welcome back evening",
+   "club": "SEA",
+   "type": "Networking",
+   "open": true,
+   "sample": true,
+   "text": "Meet people from the other clubs before the term gets busy.",
+   "id": "ej-02"
+  },
+  {
+   "date": "2027-01-19",
+   "from": "18:00",
+   "to": "19:30",
+   "title": "Founder talk",
+   "club": "UC3M",
+   "type": "Founder talk",
+   "open": true,
+   "sample": true,
+   "text": "A founder explains how the first year really went, then takes questions.",
+   "id": "ej-03"
+  },
+  {
+   "date": "2027-01-19",
+   "from": "18:30",
+   "to": "20:30",
+   "title": "Pitch workshop",
+   "club": "ICADE",
+   "type": "Workshop",
+   "open": false,
+   "sample": true,
+   "text": "Bring an idea and leave with a three-minute pitch.",
+   "id": "ej-04"
+  },
+  {
+   "date": "2027-01-21",
+   "from": "16:00",
+   "to": "18:00",
+   "title": "Startup visit",
+   "club": "UPM",
+   "type": "Startup visit",
+   "open": false,
+   "sample": true,
+   "text": "Meet the people behind a company and ask how they work.",
+   "id": "ej-05"
+  },
+  {
+   "date": "2027-01-26",
+   "from": "18:00",
+   "to": "21:00",
+   "title": "Build night",
+   "club": "UC3M",
+   "type": "Workshop",
+   "open": true,
+   "sample": true,
+   "text": "A hands-on evening to turn an idea into a first step.",
+   "id": "ej-06"
+  },
+  {
+   "date": "2027-01-28",
+   "from": "17:00",
+   "to": "18:30",
+   "title": "Finance basics",
+   "club": "UCJC",
+   "type": "Workshop",
+   "open": true,
+   "sample": true,
+   "text": "Costs, prices and cash, explained with a real example.",
+   "id": "ej-07"
+  },
+  {
+   "date": "2027-02-02",
+   "from": "19:00",
+   "to": "20:30",
+   "title": "Investor questions",
+   "club": "ICADE",
+   "type": "Founder talk",
+   "open": true,
+   "sample": true,
+   "text": "What investors ask first, and how founders answer.",
+   "id": "ej-08"
+  },
+  {
+   "date": "2027-02-09",
+   "from": "16:30",
+   "to": "19:30",
+   "title": "Prototype workshop",
+   "club": "UPM",
+   "type": "Workshop",
+   "open": true,
+   "sample": true,
+   "text": "Go from a sketch to something people can try.",
+   "id": "ej-09"
+  },
+  {
+   "date": "2027-02-11",
+   "from": "11:00",
+   "to": "13:00",
+   "title": "Startup visit",
+   "club": "UCJC",
+   "type": "Startup visit",
+   "open": false,
+   "sample": true,
+   "text": "A morning inside a startup, with time for questions.",
+   "id": "ej-10"
+  },
+  {
+   "date": "2027-02-27",
+   "from": "10:00",
+   "to": "20:00",
+   "title": "Weekend hackathon",
+   "club": "UC3M",
+   "type": "Hackathon",
+   "open": true,
+   "sample": true,
+   "text": "One day, small teams and a working demo at the end.",
+   "id": "ej-11"
+  }
+ ]
+}

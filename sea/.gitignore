@@ -1,0 +1,6 @@
+.build/
+.packaged.yaml
+vendor/
+web-publicar/
+__pycache__/
+.pytest_cache/
